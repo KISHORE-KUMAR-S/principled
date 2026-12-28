@@ -21,6 +21,7 @@
     "typecheck": "tsc",
     "test": "node --test test/*.test.ts",
     "benchmark": "node benchmark/run.ts",
+    "benchmark:projects": "node benchmark/projects.ts",
     "prepare": "npm run build",
     "format": "prettier --write ."
   },
