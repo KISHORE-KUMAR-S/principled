@@ -62,7 +62,7 @@ export const byPlace = (a: Problem, b: Problem) =>
   a.line - b.line ||
   a.rule.localeCompare(b.rule);
 
-/** `pillarlint-disable [rules]` covers the file, `pillarlint-disable-next-line [rules]` the next line. */
+/** `principled-disable [rules]` covers the file, `principled-disable-next-line [rules]` the next line. */
 export function isDisabled(
   file: ts.SourceFile,
   line: number,
@@ -81,7 +81,7 @@ export function isDisabled(
     return listed.length === 0 || listed.includes(rule);
   };
   return (
-    covers(lines[line - 1], "pillarlint-disable-next-line") ||
-    lines.some((l) => covers(l, "pillarlint-disable"))
+    covers(lines[line - 1], "principled-disable-next-line") ||
+    lines.some((l) => covers(l, "principled-disable"))
   );
 }

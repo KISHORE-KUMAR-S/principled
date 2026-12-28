@@ -9,7 +9,7 @@ import { formatters } from "./formatters.ts";
 import { GROUPS, type Group, inGroup } from "./principles.ts";
 import { rules } from "./rules/index.ts";
 
-const HELP = `pillarlint [paths...]
+const HELP = `principled [paths...]
 
   --init               create ${CONFIG_FILE}
   --rules              list the rules
@@ -150,7 +150,7 @@ export async function run(
     const errors = fresh.filter((p) => p.severity === "error").length;
     return errors > 0 || fresh.length - errors > limit ? 1 : 0;
   } catch (e) {
-    err(`pillarlint: ${(e as Error).message}`);
+    err(`principled: ${(e as Error).message}`);
     return 2;
   }
 }

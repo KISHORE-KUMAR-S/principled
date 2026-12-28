@@ -44,17 +44,17 @@ export const formatters: Record<string, (report: Report) => string> = {
   /** For AI assistants: how to act, each rule explained once, then one self-contained line per problem. */
   ai({ problems, fileCount }) {
     if (!problems.length)
-      return `pillarlint: no problems in ${plural(fileCount, "file")}.`;
+      return `principled: no problems in ${plural(fileCount, "file")}.`;
     const { errors, warnings } = severityCounts(problems);
     const seen = rules.filter((r) => problems.some((p) => p.rule === r.id));
     return [
-      `# pillarlint: ${plural(errors, "error")} and ${plural(warnings, "warning")} in ${plural(fileCount, "file")}`,
+      `# principled: ${plural(errors, "error")} and ${plural(warnings, "warning")} in ${plural(fileCount, "file")}`,
       "",
       "These are design warning signs, not proven bugs. Before changing code:",
       "- Read the file and its callers, and judge whether the problem is real.",
       "- Keep behaviour the same, and run the project's tests after each change.",
       "- Fix errors before warnings, one problem at a time.",
-      "- If the code is right as it is, leave it and say why. To silence it, put `// pillarlint-disable-next-line <rule> -- <reason>` above the line.",
+      "- If the code is right as it is, leave it and say why. To silence it, put `// principled-disable-next-line <rule> -- <reason>` above the line.",
       "- Don't raise a limit or turn a rule off just to make the check pass.",
       "",
       "## Rules",
@@ -85,7 +85,7 @@ export const formatters: Record<string, (report: Report) => string> = {
   /** A short prompt in "caveman" style, to paste into an AI agent: check each problem first, then fix the real ones. */
   summary({ problems, fileCount }) {
     if (!problems.length)
-      return `pillarlint: ${plural(fileCount, "file")} checked. No problem. Nothing to do.`;
+      return `principled: ${plural(fileCount, "file")} checked. No problem. Nothing to do.`;
     const { errors, warnings } = severityCounts(problems);
     const files = [...new Set(problems.map((p) => p.file))];
     return [
@@ -103,7 +103,7 @@ export const formatters: Record<string, (report: Report) => string> = {
       "- Fix big or risky: stop, ask user.",
       "",
       "CHECK",
-      "- Run typecheck + tests after each fix. Then run pillarlint again.",
+      "- Run typecheck + tests after each fix. Then run principled again.",
       "- Not run = say not run.",
       "",
       "REPORT: path:line | REAL/FALSE | why | what changed",

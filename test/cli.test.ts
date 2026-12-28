@@ -46,7 +46,7 @@ test("warnings pass unless --max-warnings says otherwise", async (t) => {
 test("errors fail", async (t) => {
   const cwd = project(t, {
     "src/a.ts": BAD,
-    "pillarlint.config.json":
+    "principled.config.json":
       '{"rules":{"encapsulation/no-exposed-state":"error"}}',
   });
   assert.equal((await cli(cwd)).code, 1);
@@ -66,12 +66,12 @@ test("comments switch rules off", async (t) => {
     (await cli(project(t, { "src/a.ts": text }), "--max-warnings", "0")).code;
   assert.equal(
     await quiet(
-      "export class CartStore {\n  // pillarlint-disable-next-line encapsulation/no-exposed-state -- legacy\n  items = [];\n}",
+      "export class CartStore {\n  // principled-disable-next-line encapsulation/no-exposed-state -- legacy\n  items = [];\n}",
     ),
     0,
   );
-  assert.equal(await quiet(`/* pillarlint-disable */\n${BAD}`), 0);
-  assert.equal(await quiet(`// pillarlint-disable srp/cohesion\n${BAD}`), 1);
+  assert.equal(await quiet(`/* principled-disable */\n${BAD}`), 0);
+  assert.equal(await quiet(`// principled-disable srp/cohesion\n${BAD}`), 1);
 });
 
 test("--init writes a config that loads, and never overwrites one", async (t) => {
@@ -193,7 +193,7 @@ test("--ai refuses to send more files than the limit", async (t) => {
 
 test("--ai respects disable comments", async (t) => {
   const cwd = project(t, {
-    "src/a.ts": "export {}; // pillarlint-disable srp/claude",
+    "src/a.ts": "export {}; // principled-disable srp/claude",
   });
   assert.match((await cli(cwd, "--ai")).output, /No problems/);
 });

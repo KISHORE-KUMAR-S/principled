@@ -1,4 +1,4 @@
-# pillarlint
+# principled
 
 A command-line linter for the **SOLID principles** and the **four pillars of OOP**. Works like ESLint: run it, get the file, line and reason, and fail the build if you want to.
 
@@ -11,34 +11,34 @@ It finds warning signs. It can't prove that a design is good, so treat a clean r
 It isn't published to npm yet, so build it once and install it from this folder:
 
 ```sh
-cd /path/to/pillarlint && npm install   # also builds dist/
+cd /path/to/principled && npm install   # also builds dist/
 cd /path/to/your-project
-npm install --save-dev "/path/to/pillarlint"
-npx pillarlint --init      # optional: writes pillarlint.config.json
-npx pillarlint
+npm install --save-dev "/path/to/principled"
+npx principled --init      # optional: writes principled.config.json
+npx principled
 ```
 
 Or add it to `package.json`:
 
 ```json
 "scripts": {
-  "solid": "pillarlint --only solid",
-  "oop": "pillarlint --only oop",
-  "summary": "pillarlint --format summary"
+  "solid": "principled --only solid",
+  "oop": "principled --only oop",
+  "summary": "principled --format summary"
 }
 ```
 
 | Command                        | What it does                                                                                  |
 | ------------------------------ | --------------------------------------------------------------------------------------------- |
-| `pillarlint src/app`           | Checks one folder                                                                             |
-| `pillarlint --rules`           | Lists the rules                                                                               |
-| `pillarlint --save-baseline`   | Accepts today's problems, so later runs show only new ones                                    |
-| `pillarlint --max-warnings 0`  | Fails on warnings too                                                                         |
-| `pillarlint --only solid`      | Checks the SOLID principles only. `--only oop` checks the OOP concepts only                   |
-| `pillarlint --format summary`  | A short "caveman" prompt for an AI agent: verify each problem, then fix the real ones         |
-| `pillarlint --ai src/app/cart` | Also has Claude review each file (see below)                                                  |
-| `pillarlint --format ai`       | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem |
-| `pillarlint --format json`     | Output for other tools                                                                        |
+| `principled src/app`           | Checks one folder                                                                             |
+| `principled --rules`           | Lists the rules                                                                               |
+| `principled --save-baseline`   | Accepts today's problems, so later runs show only new ones                                    |
+| `principled --max-warnings 0`  | Fails on warnings too                                                                         |
+| `principled --only solid`      | Checks the SOLID principles only. `--only oop` checks the OOP concepts only                   |
+| `principled --format summary`  | A short "caveman" prompt for an AI agent: verify each problem, then fix the real ones         |
+| `principled --ai src/app/cart` | Also has Claude review each file (see below)                                                  |
+| `principled --format ai`       | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem |
+| `principled --format json`     | Output for other tools                                                                        |
 
 Exit codes: `0` passed, `1` problems found, `2` could not run.
 
@@ -138,7 +138,7 @@ Each rule starts with the short name of the principle it belongs to, for example
 
 ## Configure
 
-`pillarlint.config.json`:
+`principled.config.json`:
 
 ```json
 {
@@ -163,11 +163,11 @@ Each rule starts with the short name of the principle it belongs to, for example
 To accept one case in the code, say why:
 
 ```ts
-// pillarlint-disable-next-line dip/no-new-service -- created per upload
+// principled-disable-next-line dip/no-new-service -- created per upload
 const socket = new SocketService();
 ```
 
-`/* pillarlint-disable */` covers a whole file.
+`/* principled-disable */` covers a whole file.
 
 ## Limits
 
@@ -185,7 +185,7 @@ Both benchmarks call Claude through the Claude Code CLI with your own sign-in, s
 `tune` (146 samples, in `benchmark/samples.ts` and `learned.json`) is for improving the rules. `held-out` (47 samples: 27 with a design problem, 20 clean) is only for scoring. Once a held-out sample has been used to improve a rule, move the set to `learned.json` and write a new one.
 
 ```sh
-npm run benchmark -- --reviewer pillarlint           # free, no Claude
+npm run benchmark -- --reviewer principled           # free, no Claude
 npm run benchmark -- --reviewer claude
 npm run benchmark -- --split tune --cases            # shows each wrong answer
 ```
@@ -194,8 +194,8 @@ Held-out results, 2026-12-28, one run each:
 
 |                                | Problems found | False alarms |
 | ------------------------------ | -------------- | ------------ |
-| pillarlint, first 29 rules     | 9/27 (33%)     | 0/20         |
-| pillarlint, all rules          | 17/27 (63%)    | 0/20         |
+| principled, first 29 rules     | 9/27 (33%)     | 0/20         |
+| principled, all rules          | 17/27 (63%)    | 0/20         |
 | Claude Opus 5.6, medium effort | 26/27 (96%)    | 0/20         |
 
 On the `tune` set the rules find 84 of 86, but they were written from those samples, so that number says little.
@@ -213,8 +213,8 @@ Results on 11 projects (1,819 files, 66 of them compared), 2026-12-28:
 
 |                            | Finds what Claude finds |
 | -------------------------- | ----------------------- |
-| pillarlint, first 29 rules | 48%                     |
-| pillarlint, all rules      | 48%                     |
+| principled, first 29 rules | 48%                     |
+| principled, all rules      | 48%                     |
 | Claude, second review      | 90%                     |
 
 Of the 13 findings from the rules, 5 were in neither review by Claude. The answers cost $8.10 at API prices.
@@ -240,6 +240,6 @@ Written in TypeScript. The tests and benchmark run the source directly, which ne
 | `npm run typecheck`    | Checks the types                                                                            |
 | `npm run test:built`   | Compiles first, then runs the same tests. For Node 20                                       |
 | `npm run format:check` | Checks the formatting                                                                       |
-| `npm run build`        | Compiles `src/` to `dist/`. Needed after every change, because `pillarlint` runs from there |
+| `npm run build`        | Compiles `src/` to `dist/`. Needed after every change, because `principled` runs from there |
 
 Bitbucket Pipelines checks every push on Node 24 and Node 20 (`bitbucket-pipelines.yml`).

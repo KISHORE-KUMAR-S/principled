@@ -9,7 +9,7 @@ export type Files = Record<string, string>;
 /** Writes { 'src/a.ts': 'code' } to a temporary project that is removed after the test. */
 export function project(t: TestContext, files: Files): string {
   const cwd = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "pillarlint-")),
+    fs.mkdtempSync(path.join(os.tmpdir(), "principled-")),
   );
   t.after(() => fs.rmSync(cwd, { recursive: true }));
   for (const [name, text] of Object.entries(files)) {

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { Problem } from "./types.ts";
 
-export const BASELINE_FILE = "pillarlint.baseline.json";
+export const BASELINE_FILE = "principled.baseline.json";
 
 // No line numbers: moving code must not make an old problem look new.
 const keyOf = (p: Problem) => `${p.file} | ${p.rule} | ${p.symbol}`;

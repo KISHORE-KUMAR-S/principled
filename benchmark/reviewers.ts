@@ -22,7 +22,7 @@ async function inTemporaryProject<T>(
   use: (cwd: string) => Promise<T> | T,
 ): Promise<T> {
   const cwd = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "pillarlint-bench-")),
+    fs.mkdtempSync(path.join(os.tmpdir(), "principled-bench-")),
   );
   try {
     for (const [name, text] of Object.entries(sample.files)) {
@@ -39,7 +39,7 @@ const principlesOf = (problems: Problem[]) => [
   ...new Set(problems.map((p) => p.rule.split("/")[0])),
 ];
 
-export const pillarlint: Reviewer = (sample) =>
+export const principled: Reviewer = (sample) =>
   inTemporaryProject(sample, (cwd) => {
     const start = performance.now();
     const { problems } = lint(resolveConfig({ paths: ["."] }, cwd), cwd);
@@ -50,8 +50,8 @@ export const pillarlint: Reviewer = (sample) =>
     };
   });
 
-/** pillarlint --ai: the rules and a Claude review of every file. */
-export const pillarlintAi =
+/** principled --ai: the rules and a Claude review of every file. */
+export const principledAi =
   (options: Model): Reviewer =>
   (sample) =>
     inTemporaryProject(sample, async (cwd) => {

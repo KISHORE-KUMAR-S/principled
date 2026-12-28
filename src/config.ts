@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Config, RawConfig } from "./types.ts";
 import { rules } from "./rules/index.ts";
 
-export const CONFIG_FILE = "pillarlint.config.json";
+export const CONFIG_FILE = "principled.config.json";
 const SEVERITIES = ["off", "warn", "error"];
 const KEYS = ["paths", "ignore", "rules"];
 

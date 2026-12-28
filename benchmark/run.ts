@@ -3,8 +3,8 @@ import {
   type Review,
   type Reviewer,
   claude,
-  pillarlint,
-  pillarlintAi,
+  principled,
+  principledAi,
 } from "./reviewers.ts";
 import { type Sample, samples } from "./samples.ts";
 
@@ -14,7 +14,7 @@ type Result = Answer | { sample: Sample; error: string };
 const { values: o } = parseArgs({
   options: {
     split: { type: "string", default: "held-out" },
-    reviewer: { type: "string", default: "pillarlint,pillarlint-ai,claude" },
+    reviewer: { type: "string", default: "principled,principled-ai,claude" },
     model: { type: "string", default: "claude-opus-5-6" },
     effort: { type: "string", default: "medium" },
     runs: { type: "string", default: "1" },
@@ -29,9 +29,9 @@ const reviewers: Record<
   string,
   { review: Reviewer; runs: number; parallel: number }
 > = {
-  pillarlint: { review: pillarlint, runs: 1, parallel: 1 },
-  "pillarlint-ai": {
-    review: pillarlintAi(o),
+  principled: { review: principled, runs: 1, parallel: 1 },
+  "principled-ai": {
+    review: principledAi(o),
     runs: Number(o.runs),
     parallel: Number(o.parallel),
   },

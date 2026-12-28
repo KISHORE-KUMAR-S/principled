@@ -1,10 +1,10 @@
 {
-  "name": "pillarlint",
+  "name": "principled",
   "version": "0.1.0",
   "description": "Linter for the SOLID principles and the four pillars of OOP in Angular, React, Next.js and Node.js",
   "type": "module",
   "bin": {
-    "pillarlint": "dist/bin.js"
+    "principled": "dist/bin.js"
   },
   "exports": {
     "types": "./dist/index.d.ts",
