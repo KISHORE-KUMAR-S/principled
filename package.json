@@ -2,6 +2,7 @@
   "name": "principled",
   "version": "0.1.0",
   "description": "Linter for the SOLID principles and the four pillars of OOP in Angular, React, Next.js and Node.js",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "principled": "dist/bin.js"
@@ -47,6 +48,5 @@
     "@types/node": "^24.0.0",
     "prettier": "^3.10.3",
     "typescript": "~5.9.0"
-  },
-  "private": true
+  }
 }
