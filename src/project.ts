@@ -113,7 +113,7 @@ export class Project {
   }
 
   /** Every class in the project. */
-  get classes(): ts.ClassDeclaration[] {
+  get classes(): readonly ts.ClassDeclaration[] {
     if (!this.#classes) {
       this.#classes = [];
       for (const file of this.files)

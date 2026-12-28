@@ -253,4 +253,4 @@ Written in TypeScript. The tests and benchmark run the source directly, which ne
 | `npm run format:check` | Checks the formatting                                                                       |
 | `npm run build`        | Compiles `src/` to `dist/`. Needed after every change, because `principled` runs from there |
 
-Bitbucket Pipelines checks every push on Node 24 and Node 20 (`bitbucket-pipelines.yml`).
+GitHub Actions checks every push on Node 24 and Node 20 (`.github/workflows/check.yml`).

@@ -7,7 +7,9 @@ import { type Ask, askClaude, reviewWithClaude } from "./claude.ts";
 import { byPlace, isDisabled, lint, openProject } from "./engine.ts";
 import { formatters } from "./formatters.ts";
 import { GROUPS, type Group, inGroup } from "./principles.ts";
+import type { Project } from "./project.ts";
 import { rules } from "./rules/index.ts";
+import type { Problem } from "./types.ts";
 
 const HELP = `principled [paths...]
 
@@ -34,126 +36,138 @@ interface Terminal {
 }
 
 /** Returns the exit code. */
-export async function run(
-  argv: string[],
-  { cwd, out, err, color = false, ask }: Terminal,
-): Promise<number> {
+export async function run(argv: string[], terminal: Terminal): Promise<number> {
+  const { cwd, out, err } = terminal;
   try {
-    const { values, positionals } = parseArgs({
-      args: argv,
-      allowPositionals: true,
-      options: {
-        help: { type: "boolean", short: "h" },
-        init: { type: "boolean" },
-        rules: { type: "boolean" },
-        config: { type: "string" },
-        format: { type: "string", default: "text" },
-        only: { type: "string" },
-        "max-warnings": { type: "string" },
-        "save-baseline": { type: "boolean" },
-        ai: { type: "boolean" },
-        "ai-max-files": { type: "string", default: "20" },
-        model: { type: "string", default: "claude-opus-5-6" },
-        effort: { type: "string", default: "medium" },
-      },
-    });
+    const { values, paths } = readArguments(argv);
     if (values.help) return (out(HELP), 0);
-    if (values.rules)
-      return (
-        out(
-          rules
-            .map(
-              (r) =>
-                `${r.id.padEnd(34)} ${r.severity.padEnd(6)} ${r.description}`,
-            )
-            .join("\n"),
-        ),
-        0
-      );
+    if (values.rules) return (out(listRules()), 0);
     if (values.init) return init(cwd, out);
-
-    const format =
-      Object.hasOwn(formatters, values.format) && formatters[values.format];
-    if (!format) throw new Error(`Unknown format "${values.format}"`);
-    const limit =
-      values["max-warnings"] === undefined
-        ? Infinity
-        : Number(values["max-warnings"]);
-    if (!(limit >= 0))
-      throw new Error("--max-warnings needs a number, 0 or higher");
-    if (values["save-baseline"] && positionals.length)
-      throw new Error(
-        "--save-baseline covers the whole project, so it takes no paths",
-      );
-
-    if (values.only !== undefined && !Object.hasOwn(GROUPS, values.only))
-      throw new Error(
-        `--only takes ${Object.keys(GROUPS).join(" or ")}, not "${values.only}"`,
-      );
-    if (values["save-baseline"] && values.only)
-      throw new Error(
-        "--save-baseline covers every rule, so it can't be used with --only",
-      );
-    const only = values.only as Group | undefined;
-
-    const config = loadConfig(cwd, values.config);
-    if (only)
-      config.rules = config.rules.filter(({ rule }) => inGroup(rule.id, only));
-    if (positionals.length) config.paths = positionals;
-    const project = openProject(config, cwd);
-    const { problems, fileCount } = lint(config, cwd, project);
-    if (fileCount === 0)
-      throw new Error(`No source files found in: ${config.paths.join(", ")}`);
-
-    if (values.ai) {
-      const most = Number(values["ai-max-files"]);
-      if (!(fileCount <= most))
-        throw new Error(
-          `--ai would send ${fileCount} files to Claude, and the limit is ${values["ai-max-files"]}. Name fewer paths, or raise it with --ai-max-files`,
-        );
-      const review = await reviewWithClaude(
-        project,
-        ask ?? askClaude({ model: values.model, effort: values.effort }),
-      );
-      const sources = new Map(
-        project.files.map((f) => [project.relative(f.fileName), f]),
-      );
-      problems.push(
-        ...review.problems.filter(
-          (p) =>
-            (!only || inGroup(p.rule, only)) &&
-            !isDisabled(sources.get(p.file)!, p.line - 1, p.rule),
-        ),
-      );
-      problems.sort(byPlace);
-      err(
-        `Claude reviewed ${fileCount} files, at a cost of about $${review.usd.toFixed(2)} at API prices`,
-      );
-    }
-    if (values["save-baseline"]) {
-      saveBaseline(cwd, problems);
-      return (
-        out(`Saved ${problems.length} known problems to ${BASELINE_FILE}`),
-        0
-      );
-    }
-    const fresh = newProblems(cwd, problems);
-    out(
-      format({
-        problems: fresh,
-        fileCount,
-        known: problems.length - fresh.length,
-        only,
-        color,
-      }),
-    );
-    const errors = fresh.filter((p) => p.severity === "error").length;
-    return errors > 0 || fresh.length - errors > limit ? 1 : 0;
+    return await check(readChoices(values, paths), terminal);
   } catch (e) {
     err(`principled: ${(e as Error).message}`);
     return 2;
   }
 }
+
+function readArguments(argv: string[]) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      init: { type: "boolean" },
+      rules: { type: "boolean" },
+      config: { type: "string" },
+      format: { type: "string", default: "text" },
+      only: { type: "string" },
+      "max-warnings": { type: "string" },
+      "save-baseline": { type: "boolean" },
+      ai: { type: "boolean" },
+      "ai-max-files": { type: "string", default: "20" },
+      model: { type: "string", default: "claude-opus-5-6" },
+      effort: { type: "string", default: "medium" },
+    },
+  });
+  return { values, paths: positionals };
+}
+
+type Values = ReturnType<typeof readArguments>["values"];
+
+const isGroup = (name: string): name is Group => Object.hasOwn(GROUPS, name);
+
+/** Turns the flags into choices, and rejects those that make no sense. */
+function readChoices(values: Values, paths: string[]) {
+  const { format: formatName, only } = values;
+  if (!Object.hasOwn(formatters, formatName))
+    throw new Error(`Unknown format "${formatName}"`);
+  const maxWarnings = Number(values["max-warnings"] ?? Infinity);
+  if (!(maxWarnings >= 0))
+    throw new Error("--max-warnings needs a number, 0 or higher");
+  if (only !== undefined && !isGroup(only))
+    throw new Error(
+      `--only takes ${Object.keys(GROUPS).join(" or ")}, not "${only}"`,
+    );
+  const save = values["save-baseline"] ?? false;
+  if (save && paths.length)
+    throw new Error(
+      "--save-baseline covers the whole project, so it takes no paths",
+    );
+  if (save && only)
+    throw new Error(
+      "--save-baseline covers every rule, so it can't be used with --only",
+    );
+  const ai = values.ai && {
+    maxFiles: values["ai-max-files"],
+    model: values.model,
+    effort: values.effort,
+  };
+  const format = formatters[formatName];
+  return { config: values.config, paths, format, maxWarnings, only, save, ai };
+}
+
+type Choices = ReturnType<typeof readChoices>;
+
+async function check(choices: Choices, terminal: Terminal): Promise<number> {
+  const { cwd, out, color = false } = terminal;
+  const { only } = choices;
+  const config = loadConfig(cwd, choices.config);
+  if (only)
+    config.rules = config.rules.filter(({ rule }) => inGroup(rule.id, only));
+  if (choices.paths.length) config.paths = choices.paths;
+  const project = openProject(config, cwd);
+  const { problems, fileCount } = lint(config, cwd, project);
+  if (fileCount === 0)
+    throw new Error(`No source files found in: ${config.paths.join(", ")}`);
+
+  if (choices.ai) {
+    const found = await askForReview(project, choices.ai, terminal);
+    problems.push(...found.filter((p) => !only || inGroup(p.rule, only)));
+    problems.sort(byPlace);
+  }
+  if (choices.save) {
+    saveBaseline(cwd, problems);
+    out(`Saved ${problems.length} known problems to ${BASELINE_FILE}`);
+    return 0;
+  }
+  const fresh = newProblems(cwd, problems);
+  const known = problems.length - fresh.length;
+  out(choices.format({ problems: fresh, fileCount, known, only, color }));
+  const errors = fresh.filter((p) => p.severity === "error").length;
+  return errors > 0 || fresh.length - errors > choices.maxWarnings ? 1 : 0;
+}
+
+/** What Claude finds, without the places where a comment switches it off. */
+async function askForReview(
+  project: Project,
+  {
+    maxFiles,
+    model,
+    effort,
+  }: { maxFiles: string; model: string; effort: string },
+  { err, ask = askClaude({ model, effort }) }: Terminal,
+): Promise<Problem[]> {
+  const fileCount = project.files.length;
+  if (!(fileCount <= Number(maxFiles)))
+    throw new Error(
+      `--ai would send ${fileCount} files to Claude, and the limit is ${maxFiles}. Name fewer paths, or raise it with --ai-max-files`,
+    );
+  const { problems, usd } = await reviewWithClaude(project, ask);
+  err(
+    `Claude reviewed ${fileCount} files, at a cost of about $${usd.toFixed(2)} at API prices`,
+  );
+  const sources = new Map(
+    project.files.map((f) => [project.relative(f.fileName), f]),
+  );
+  return problems.filter(
+    (p) => !isDisabled(sources.get(p.file)!, p.line - 1, p.rule),
+  );
+}
+
+const listRules = () =>
+  rules
+    .map((r) => `${r.id.padEnd(34)} ${r.severity.padEnd(6)} ${r.description}`)
+    .join("\n");
 
 function init(cwd: string, out: Terminal["out"]): number {
   const file = path.join(cwd, CONFIG_FILE);

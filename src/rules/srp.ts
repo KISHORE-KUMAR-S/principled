@@ -215,20 +215,20 @@ const JOBS: [string, RegExp][] = [
   ["calculation", /^(calculate|calc|compute)([A-Z]|$)/],
 ];
 
+const JOB_OF_SYSTEM: Record<string, string> = {
+  "a database": "storage",
+  files: "storage",
+  "e-mail": "notification",
+  messages: "notification",
+};
+
 const MARKUP = "HTML";
 
 /** The kinds of work done in the code itself, as opposed to handed to another object. */
 function jobsIn(node: ts.Node, project: Project): Set<string> {
   const jobs = new Set<string>();
-  for (const system of outsideSystems(node, project)) {
-    jobs.add(
-      ["a database", "files"].includes(system)
-        ? "storage"
-        : ["e-mail", "messages"].includes(system)
-          ? "notification"
-          : system,
-    );
-  }
+  for (const system of outsideSystems(node, project))
+    jobs.add(JOB_OF_SYSTEM[system] ?? system);
   let checks = 0;
   let multiplies = false;
   let sums = false;
