@@ -52,37 +52,62 @@ With `npm run`, add `-s` when you copy or pipe the prompt, so npm's own lines st
 
 ## Rules
 
-| Rule                                 | Default | What it checks                                                                              |
-| ------------------------------------ | ------- | ------------------------------------------------------------------------------------------- |
-| `srp/class-size`                     | warn    | A class stays under a line and method limit                                                 |
-| `srp/cohesion`                       | warn    | The methods of a class work on shared state (the template counts as a user of it)           |
-| `srp/component-size`                 | warn    | A React function component stays under a line and useState limit                            |
-| `srp/function-size`                  | warn    | A method or function stays under a line limit                                               |
-| `srp/max-dependencies`               | warn    | A class is given few dependencies, by constructor or inject()                               |
-| `srp/mixed-io`                       | warn    | One class does not use several outside systems (files, database, e-mail, …) itself          |
-| `srp/mixed-jobs`                     | warn    | One class or function does not store, validate, calculate, present and notify all by itself |
-| `ocp/no-scattered-switch`            | warn    | The same set of cases is not switched on in many places                                     |
-| `ocp/no-type-chain`                  | warn    | Behaviour for each kind of thing is not one long if/else or switch on its name              |
-| `lsp/call-super-hook`                | error   | An overridden Angular lifecycle hook calls the inherited one                                |
-| `lsp/no-refused-override`            | error   | A subclass does not switch off a method it inherits                                         |
-| `lsp/no-stricter-override`           | warn    | An overriding method accepts everything the inherited one accepts                           |
-| `lsp/no-surprising-override`         | warn    | An overriding method does not also change inherited state that the original leaves alone    |
-| `isp/max-interface-methods`          | warn    | An interface asks for few methods (data fields are not counted)                             |
-| `isp/max-props`                      | warn    | A React component asks for few props (inherited HTML props are not counted)                 |
-| `isp/no-empty-implementation`        | warn    | A class can really do everything its interfaces ask for                                     |
-| `dip/import-boundaries`              | error   | One folder does not import from another (does nothing until you set `forbid`)               |
-| `dip/isolated-folders`               | warn    | Features side by side do not import from each other (does nothing until you set `folders`)  |
-| `dip/no-new-service`                 | error   | A class is given its services, it does not create them                                      |
-| `inheritance/max-depth`              | warn    | Inheritance chains stay short (library classes are not counted)                             |
-| `inheritance/no-built-in-extends`    | warn    | A class holds a collection instead of extending Array, Map or Set                           |
-| `encapsulation/no-bypassed-check`    | warn    | A field that a method checks before writing is not also writable from outside               |
-| `abstraction/no-db-in-route`         | error   | HTTP routes (Next.js, Express, Fastify, Koa, NestJS) go through a service, not the database |
-| `encapsulation/no-exposed-state`     | warn    | Other classes can't change a service's state directly                                       |
-| `inheritance/no-extends-for-reuse`   | warn    | A class does not extend a helper only to use its methods                                    |
-| `abstraction/no-http-in-component`   | error   | UI components do not send HTTP requests themselves (async Server Components may)            |
-| `polymorphism/no-instanceof-chain`   | warn    | Behaviour is chosen by overriding, not by testing classes one by one                        |
-| `encapsulation/no-leaked-collection` | warn    | A private array, Map or Set is not handed out for others to change                          |
-| `encapsulation/no-outside-write`     | warn    | Code outside a class does not change that class's fields                                    |
+| Rule | Default | What it checks |
+|---|---|---|
+| `srp/class-size` | warn | A class stays under a line and method limit |
+| `srp/cohesion` | warn | The methods of a class work on shared state (the template counts as a user of it) |
+| `srp/component-size` | warn | A React function component stays under a line and useState limit |
+| `srp/function-size` | warn | A method or function stays under a line limit |
+| `srp/max-dependencies` | warn | A class is given few dependencies, by constructor or inject() |
+| `srp/mixed-io` | warn | One class does not use several outside systems (files, database, e-mail, …) itself |
+| `srp/mixed-jobs` | warn | One class or function does not store, validate, calculate, present and notify all by itself |
+| `srp/no-hidden-effect` | warn | A function named after an answer (calculate…, is…, format…) does not also save or send |
+| `srp/no-query-in-route` | warn | An HTTP route does not also write the SQL and apply the rules |
+| `ocp/no-copied-branch` | warn | The same block is not copied for every item |
+| `ocp/no-filter-chain` | warn | Optional filters are a list of tests, not one `if` each |
+| `ocp/no-mode-flags` | warn | A component does not take one yes/no input for every place it is used in |
+| `ocp/no-repeated-kind-check` | warn | Several functions do not each test the same kind |
+| `ocp/no-scattered-switch` | warn | The same set of cases is not switched on in many places |
+| `ocp/no-type-chain` | warn | Behaviour for each kind of thing is not one long if/else or switch on its name |
+| `lsp/call-super-hook` | error | An overridden Angular lifecycle hook calls the inherited one |
+| `lsp/no-changed-argument` | warn | One implementation does not change its argument when the others leave it alone |
+| `lsp/no-dropped-prop` | warn | A component that stands in for an HTML element passes on the props it takes out |
+| `lsp/no-narrowed-argument` | warn | An implementation accepts everything its contract promises to accept |
+| `lsp/no-refused-override` | error | A subclass does not switch off a method it inherits |
+| `lsp/no-stricter-override` | warn | An overriding method accepts everything the inherited one accepts |
+| `lsp/no-surprising-override` | warn | An overriding method does not also change inherited state that the original leaves alone |
+| `isp/max-interface-methods` | warn | An interface asks for few methods (data fields are not counted) |
+| `isp/max-props` | warn | A React component asks for few props (inherited HTML props are not counted) |
+| `isp/no-empty-implementation` | warn | A class can really do everything its interfaces ask for |
+| `isp/no-filler-object` | warn | Callers do not make up empty values to satisfy a type that asks for too much |
+| `isp/no-wide-dependency` | warn | A function does not ask for a large interface to use a small part of it |
+| `dip/import-boundaries` | error | One folder does not import from another (does nothing until you set `forbid`) |
+| `dip/isolated-folders` | warn | Features side by side do not import from each other (does nothing until you set `folders`) |
+| `dip/no-concrete-dependency` | warn | Code asks for a role (Mailer), not for one technology behind it (SmtpMailer) |
+| `dip/no-infrastructure-import` | warn | Business code is given its outside systems, it does not import a ready-made one |
+| `dip/no-new-service` | error | A class is given its services, it does not create them |
+| `dip/no-vendor-contract` | warn | The project's own contracts do not mention a vendor's types |
+| `encapsulation/no-bypassed-check` | warn | A field that a method checks before writing is not also writable from outside |
+| `encapsulation/no-changed-input` | warn | A component does not change the objects and arrays its parent gave it |
+| `encapsulation/no-exposed-state` | warn | Other classes can't change a service's state directly |
+| `encapsulation/no-global-element` | warn | A component does not look up its own elements by a page-wide id |
+| `encapsulation/no-leaked-collection` | warn | A private array, Map or Set is not handed out for others to change |
+| `encapsulation/no-outside-write` | warn | Code outside a class does not change that class's fields |
+| `encapsulation/no-private-access` | warn | Code does not reach another object's private members through ['name'] or `as any` |
+| `encapsulation/no-remote-control` | warn | The rules for changing an object live in that object, not in a service that sets its fields |
+| `abstraction/no-db-in-route` | error | HTTP routes (Next.js, Express, Fastify, Koa, NestJS) go through a service, not the database |
+| `abstraction/no-exposed-steps` | warn | Callers do not have to run every low-level step of a helper in the right order |
+| `abstraction/no-http-in-component` | error | UI components do not send HTTP requests themselves (async Server Components may) |
+| `abstraction/no-leaked-response` | warn | Data access does not hand its library's raw response to the rest of the app |
+| `abstraction/no-magic-index` | warn | UI code reads named fields, not row[3] |
+| `abstraction/no-repeated-parsing` | warn | Only one place knows how a value is packed into a string |
+| `inheritance/max-depth` | warn | Inheritance chains stay short (library classes are not counted) |
+| `inheritance/no-built-in-extends` | warn | A class holds a collection instead of extending Array, Map or Set |
+| `inheritance/no-component-inheritance` | warn | React components are combined, not extended from each other |
+| `inheritance/no-extends-for-fields` | warn | An interface does not extend another thing only to copy its fields |
+| `inheritance/no-extends-for-reuse` | warn | A class does not extend a helper only to use its methods |
+| `inheritance/no-fragile-override` | warn | Two overrides do not both count the same thing when one inherited method calls the other |
+| `polymorphism/no-instanceof-chain` | warn | Behaviour is chosen by overriding, not by testing classes one by one |
 
 ## Configure
 
@@ -126,31 +151,53 @@ const socket = new SocketService();
 
 ## Benchmark against Claude
 
-Two sets of small labelled samples: `tune` (52, in `benchmark/samples.ts`) is for improving the rules, and `held-out` (47, in `benchmark/held-out.json`: 27 with a design problem, 20 clean) is only for scoring. Claude wrote the held-out set without seeing the rules. Don't tune rules to it: once a held-out sample has been used that way, the set needs replacing.
+Both benchmarks call Claude through the Claude Code CLI with your own sign-in, so they use your plan or credit.
+
+### Small samples with a known answer
+
+`tune` (146 samples, in `benchmark/samples.ts` and `learned.json`) is for improving the rules. `held-out` (47 samples: 27 with a design problem, 20 clean) is only for scoring. Once a held-out sample has been used to improve a rule, move the set to `learned.json` and write a new one.
 
 ```sh
-npm run benchmark                                    # held-out set, all three reviewers
 npm run benchmark -- --reviewer pillarlint           # free, no Claude
+npm run benchmark -- --reviewer claude
 npm run benchmark -- --split tune --cases            # shows each wrong answer
-npm run benchmark -- --model claude-haiku-5-5 --runs 3
 ```
 
-Claude runs through the Claude Code CLI with your own sign-in, so it uses your plan or credit. Only the samples are sent, never your project.
+Held-out results, 2026-12-28, one run each:
 
-Held-out results, 2026-12-28 (Claude ran twice, the others once):
+| | Problems found | False alarms |
+|---|---|---|
+| pillarlint, first 29 rules | 9/27 (33%) | 0/20 |
+| pillarlint, all rules | 17/27 (63%) | 0/20 |
+| Claude Opus 5.6, medium effort | 26/27 (96%) | 0/20 |
 
-|                                | Problems found | False alarms | Time per sample | Cost per 100 samples |
-| ------------------------------ | -------------- | ------------ | --------------- | -------------------- |
-| pillarlint, rules only         | 7/27 (26%)     | 0/20         | 0.4 s           | free                 |
-| pillarlint `--ai`              | 27/27 (100%)   | 0/20         | 6.7 s           | $2.44                |
-| Claude Opus 5.6, medium effort | 54/54 (100%)   | 0/40         | 1.6 s           | $0.98                |
+On the `tune` set the rules find 84 of 86, but they were written from those samples, so that number says little.
 
-- The rules alone do not match Claude. They catch the patterns they know and miss most others.
-- `--ai` matches Claude because it asks Claude.
-- The samples are short and written by Claude, which favours Claude. Real code will be harder for all three.
-- "Found" means naming at least one accepted principle for the sample.
+### Real projects
 
-Use the rules on every commit, and `--ai` for the files where the design matters.
+```sh
+npm run benchmark:projects             # free: uses the saved answers
+npm run benchmark:projects -- --ask    # sends files without a saved answer to Claude, twice each
+```
+
+List your projects in `benchmark/projects.local.json` as `{ "my-app": "/path/to/my-app" }`. It takes 6 files of at least 40 lines from each, always the same ones, chosen without looking at the findings. Real code has no answer key, so this measures agreement: Claude reviews every file twice, and is also compared with itself. The paths and answers stay out of git.
+
+Results on 11 projects (1,819 files, 66 of them compared), 2026-12-28:
+
+| | Finds what Claude finds |
+|---|---|
+| pillarlint, first 29 rules | 48% |
+| pillarlint, all rules | 48% |
+| Claude, second review | 90% |
+
+Of the 13 findings from the rules, 5 were in neither review by Claude. The answers cost $8.10 at API prices.
+
+### What this means
+
+- The newer rules nearly doubled the score on the small samples, but made no difference on these 66 real files. What is left there depends on meaning, such as a small dashboard component that also signs people in.
+- The rules are not equal to Claude: they miss about a third of the small samples and half of what Claude finds in real code.
+- `--ai` closes that gap, because it asks Claude.
+- The samples are short and written by Claude, which favours Claude. The real-code set is small, so read its percentages as rough.
 
 ## Add a rule
 
