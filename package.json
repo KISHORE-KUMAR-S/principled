@@ -1,0 +1,18 @@
+{
+  "name": "pillarlint",
+  "version": "0.1.0",
+  "description": "Linter for the SOLID principles and the four pillars of OOP in Angular, React, Next.js and Node.js",
+  "type": "module",
+  "bin": { "pillarlint": "bin/pillarlint.js" },
+  "exports": "./src/index.js",
+  "files": ["bin", "src"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "benchmark": "node benchmark/run.js"
+  },
+  "keywords": ["solid", "oop", "angular", "react", "nextjs", "nodejs", "typescript", "lint", "static-analysis"],
+  "peerDependencies": { "typescript": ">=5.0 <7" },
+  "devDependencies": { "typescript": "~5.9.0" },
+  "private": true
+}
