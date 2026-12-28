@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.test-build/
 
 # Paths and code details of private projects
 benchmark/projects.local.json

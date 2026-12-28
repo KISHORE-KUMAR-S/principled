@@ -17,13 +17,16 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc",
     "test": "node --test test/*.test.ts",
+    "test:built": "tsc -p tsconfig.test.json && node --test .test-build/test/*.test.js",
     "benchmark": "node benchmark/run.ts",
     "benchmark:projects": "node benchmark/projects.ts",
     "prepare": "npm run build",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "keywords": [
     "solid",
@@ -41,10 +44,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "prettier": "^3.10.3",
     "typescript": "~5.9.0"
   },
-  "private": true,
-  "dependencies": {
-    "prettier": "^3.10.3"
-  }
+  "private": true
 }
