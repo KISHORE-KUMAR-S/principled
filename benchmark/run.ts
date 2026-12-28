@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { type Review, type Reviewer, claude, pillarlint } from './reviewers.ts';
+import { type Review, type Reviewer, claude, pillarlint, pillarlintAi } from './reviewers.ts';
 import { type Sample, samples } from './samples.ts';
 
 type Answer = { sample: Sample } & Review;
@@ -8,7 +8,7 @@ type Result = Answer | { sample: Sample; error: string };
 const { values: o } = parseArgs({
   options: {
     split: { type: 'string', default: 'held-out' },
-    reviewer: { type: 'string', default: 'pillarlint,claude' },
+    reviewer: { type: 'string', default: 'pillarlint,pillarlint-ai,claude' },
     model: { type: 'string', default: 'claude-opus-5-6' },
     effort: { type: 'string', default: 'medium' },
     runs: { type: 'string', default: '1' },
@@ -19,7 +19,7 @@ const { values: o } = parseArgs({
 
 const chosen = samples.filter((s) => s.split === o.split);
 if (!chosen.length) throw new Error('--split must be tune or held-out');
-const reviewers: Record<string, { review: Reviewer; runs: number; parallel: number }> = { pillarlint: { review: pillarlint, runs: 1, parallel: 1 }, claude: { review: claude(o), runs: Number(o.runs), parallel: Number(o.parallel) } };
+const reviewers: Record<string, { review: Reviewer; runs: number; parallel: number }> = { pillarlint: { review: pillarlint, runs: 1, parallel: 1 }, 'pillarlint-ai': { review: pillarlintAi(o), runs: Number(o.runs), parallel: Number(o.parallel) }, claude: { review: claude(o), runs: Number(o.runs), parallel: Number(o.parallel) } };
 
 const bad = chosen.filter((s) => s.principles.length);
 console.log(`${o.split}: ${bad.length} samples with a problem, ${chosen.length - bad.length} clean\n`);

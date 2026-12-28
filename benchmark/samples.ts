@@ -1,9 +1,10 @@
-import type { Principle } from './reviewers.ts';
+import heldOut from './held-out.json' with { type: 'json' };
+import type { Principle } from '../src/principles.ts';
 
 /**
  * Labelled samples. `principles` lists every answer that counts as right; an empty list means clean code.
- * Rules are improved from the `tune` set only. The `held-out` set is for scoring: don't fix a rule because
- * of a case in it, or the score stops meaning anything.
+ * Rules are improved from the `tune` samples below only. `held-out.json` is for scoring: Claude wrote it without
+ * seeing the rules. Once a rule is changed because of a case in it, move the file's samples to `tune` and write new ones.
  */
 const ng = "import { Component, Injectable, inject } from '@angular/core';\n";
 export interface Sample {
@@ -17,7 +18,7 @@ type Args = [id: string, principles: Principle[], files: string | Record<string,
 
 const s = (split: Sample['split'], ...[id, principles, files]: Args): Sample => ({ split, id, principles, files: typeof files === 'string' ? { 'src/a.ts': files } : files });
 const tune = (...args: Args) => s('tune', ...args);
-const held = (...args: Args) => s('held-out', ...args);
+const held = (...args: Args) => s('tune', ...args);
 
 export const samples: Sample[] = [
   // ---------------------------------------------------------------- tune: problems
@@ -445,4 +446,6 @@ export class HelpPanelComponent extends PanelComponent { topic = ''; override ng
   all(): readonly string[] { return [...this.entries]; }
   get size() { return this.entries.length; }
 }`),
+
+  ...(heldOut as unknown as Sample[]),
 ];
