@@ -21,7 +21,11 @@ npx pillarlint
 Or add it to `package.json`:
 
 ```json
-"scripts": { "solid": "pillarlint" }
+"scripts": {
+  "solid": "pillarlint --only solid",
+  "oop": "pillarlint --only oop",
+  "summary": "pillarlint --format summary"
+}
 ```
 
 | Command | What it does |
@@ -30,12 +34,21 @@ Or add it to `package.json`:
 | `pillarlint --rules` | Lists the rules |
 | `pillarlint --save-baseline` | Accepts today's problems, so later runs show only new ones |
 | `pillarlint --max-warnings 0` | Fails on warnings too |
+| `pillarlint --only solid` | Checks the SOLID principles only. `--only oop` checks the OOP concepts only |
+| `pillarlint --format summary` | A short "caveman" prompt for an AI agent: verify each problem, then fix the real ones |
+| `pillarlint --ai src/app/cart` | Also has Claude review each file (see below) |
 | `pillarlint --format ai` | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem |
 | `pillarlint --format json` | Output for other tools |
 
 Exit codes: `0` passed, `1` problems found, `2` could not run.
 
 In a repository with several apps, run it once in each app's folder, so it picks up that app's `tsconfig.json`.
+
+With `npm run`, add `-s` when you copy or pipe the prompt, so npm's own lines stay out: `npm run -s summary`.
+
+### Review with Claude
+
+`--ai` adds a Claude review to the rules. It is off by default because it sends your code to Claude: each file, plus the project files it imports. It makes one request per file through the Claude Code CLI with your own sign-in, so it uses your plan or credit. It refuses more than 20 files unless you raise `--ai-max-files`. Its findings are warnings named `<principle>/claude`, and answers can differ between runs.
 
 ## Rules
 
@@ -47,10 +60,13 @@ In a repository with several apps, run it once in each app's folder, so it picks
 | `srp/function-size` | warn | A method or function stays under a line limit |
 | `srp/max-dependencies` | warn | A class is given few dependencies, by constructor or inject() |
 | `srp/mixed-io` | warn | One class does not use several outside systems (files, database, e-mail, …) itself |
+| `srp/mixed-jobs` | warn | One class or function does not store, validate, calculate, present and notify all by itself |
 | `ocp/no-scattered-switch` | warn | The same set of cases is not switched on in many places |
-| `ocp/no-type-chain` | warn | Behaviour for each kind of thing is not one long if/else chain on its name |
+| `ocp/no-type-chain` | warn | Behaviour for each kind of thing is not one long if/else or switch on its name |
 | `lsp/call-super-hook` | error | An overridden Angular lifecycle hook calls the inherited one |
 | `lsp/no-refused-override` | error | A subclass does not switch off a method it inherits |
+| `lsp/no-stricter-override` | warn | An overriding method accepts everything the inherited one accepts |
+| `lsp/no-surprising-override` | warn | An overriding method does not also change inherited state that the original leaves alone |
 | `isp/max-interface-methods` | warn | An interface asks for few methods (data fields are not counted) |
 | `isp/max-props` | warn | A React component asks for few props (inherited HTML props are not counted) |
 | `isp/no-empty-implementation` | warn | A class can really do everything its interfaces ask for |
@@ -62,9 +78,11 @@ In a repository with several apps, run it once in each app's folder, so it picks
 | `encapsulation/no-bypassed-check` | warn | A field that a method checks before writing is not also writable from outside |
 | `abstraction/no-db-in-route` | error | HTTP routes (Next.js, Express, Fastify, Koa, NestJS) go through a service, not the database |
 | `encapsulation/no-exposed-state` | warn | Other classes can't change a service's state directly |
+| `inheritance/no-extends-for-reuse` | warn | A class does not extend a helper only to use its methods |
 | `abstraction/no-http-in-component` | error | UI components do not send HTTP requests themselves (async Server Components may) |
 | `polymorphism/no-instanceof-chain` | warn | Behaviour is chosen by overriding, not by testing classes one by one |
 | `encapsulation/no-leaked-collection` | warn | A private array, Map or Set is not handed out for others to change |
+| `encapsulation/no-outside-write` | warn | Code outside a class does not change that class's fields |
 
 ## Configure
 
@@ -105,10 +123,10 @@ const socket = new SocketService();
 
 ## Benchmark against Claude
 
-`benchmark/samples.js` holds 52 small labelled samples: 32 with a design problem and 20 clean. Half are for improving the rules (`tune`), half only for scoring (`held-out`).
+Two sets of small labelled samples: `tune` (52, in `benchmark/samples.ts`) is for improving the rules, and `held-out` (47, in `benchmark/held-out.json`: 27 with a design problem, 20 clean) is only for scoring. Claude wrote the held-out set without seeing the rules. Don't tune rules to it: once a held-out sample has been used that way, the set needs replacing.
 
 ```sh
-npm run benchmark                                    # held-out set, both reviewers
+npm run benchmark                                    # held-out set, all three reviewers
 npm run benchmark -- --reviewer pillarlint           # free, no Claude
 npm run benchmark -- --split tune --cases            # shows each wrong answer
 npm run benchmark -- --model claude-haiku-5-5 --runs 3
@@ -116,21 +134,24 @@ npm run benchmark -- --model claude-haiku-5-5 --runs 3
 
 Claude runs through the Claude Code CLI with your own sign-in, so it uses your plan or credit. Only the samples are sent, never your project.
 
-Held-out results, 2026-12-28 (Claude answered each sample 3 times):
+Held-out results, 2026-12-28 (Claude ran twice, the others once):
 
 | | Problems found | False alarms | Time per sample | Cost per 100 samples |
 |---|---|---|---|---|
-| pillarlint, before tuning | 5/16 (31%) | 0/10 | 0.1 s | free |
-| pillarlint, after tuning | 11/16 (69%) | 0/10 | 0.3 s | free |
-| Claude Opus 5.6, medium effort | 45/48 (94%) | 0/30 | 1.6 s | $0.76 |
+| pillarlint, rules only | 7/27 (26%) | 0/20 | 0.4 s | free |
+| pillarlint `--ai` | 27/27 (100%) | 0/20 | 6.7 s | $2.44 |
+| Claude Opus 5.6, medium effort | 54/54 (100%) | 0/40 | 1.6 s | $0.98 |
 
-Read these with care. The samples are few, short and written by the same author as the rules, so real code will be harder for both. "Found" means naming at least one accepted principle for the sample. The time for pillarlint is mostly starting TypeScript; a real project of about 180 files takes one to two seconds in total.
+- The rules alone do not match Claude. They catch the patterns they know and miss most others.
+- `--ai` matches Claude because it asks Claude.
+- The samples are short and written by Claude, which favours Claude. Real code will be harder for all three.
+- "Found" means naming at least one accepted principle for the sample.
 
-The two work well together: pillarlint on every commit, Claude for the design questions that need judgement.
+Use the rules on every commit, and `--ai` for the files where the design matters.
 
 ## Add a rule
 
-A rule is an object with `id`, `description`, `severity`, `options` and `create()`. Export it from a file in `src/rules/` and add a good and a bad case to `test/rules.test.js` (a test fails if you forget). 
+A rule is an object with `id`, `description`, `severity`, `options` and `create()`. Export it from a file in `src/rules/` and add a good and a bad case to `test/rules.test.ts` (a test fails if you forget). 
 
 ## Develop
 
