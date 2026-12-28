@@ -29,10 +29,14 @@ function isHandedOut(node: ts.Node): boolean {
   );
 }
 
+/** `return local ? new A() : new B()`: picking an implementation is what a factory does. */
+const isChoice = (node: ts.Node) =>
+  ts.isConditionalExpression(node.parent) && isHandedOut(node);
+
 export const noNewService = defineRule({
   id: "dip/no-new-service",
   description: "A class is given its services, it does not create them",
-  severity: "error",
+  severity: "warn",
   options: { allowIn: "(Factory|Container|Module)$" },
   create({ options, project, report }) {
     /** The file it comes from isn't part of the check, so its name and folder have to tell. */
@@ -63,6 +67,7 @@ export const noNewService = defineRule({
     return {
       node(node) {
         if (!ts.isNewExpression(node)) return;
+        if (isChoice(node)) return;
         const declaration = project.classOf(node.expression);
         if (!declaration) {
           checkUnresolved(node);

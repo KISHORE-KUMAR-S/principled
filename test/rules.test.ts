@@ -830,6 +830,15 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     ],
     good: [
       [
+        "picks an implementation",
+        {
+          "src/a.ts": "export class AStore { go() {} }",
+          "src/b.ts": "export class BStore { go() {} }",
+          "src/c.ts":
+            "import { AStore } from './a'; import { BStore } from './b'; class Chooser { pick(x) { return x ? new AStore() : new BStore(); } }",
+        },
+      ],
+      [
         "wiring outside a class",
         {
           "src/s.ts": "export class UserRepository {}",
@@ -1236,6 +1245,19 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "health check route",
+        file(
+          "import { PrismaClient } from '@prisma/client'; export async function GET() {}",
+          "app/api/health/route.ts",
+        ),
+      ],
+      [
+        "health check in an app file",
+        file(
+          "app.get('/health', async (req, res) => { const { sql } = await import('drizzle-orm'); });",
+        ),
+      ],
       [
         "through a repository",
         {

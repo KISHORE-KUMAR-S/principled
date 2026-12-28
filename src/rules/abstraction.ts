@@ -84,6 +84,7 @@ export const noDbInRoute = defineRule({
         for (const { node, specifier } of project.importsOf(file)) {
           if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly)
             continue;
+          if (isHealthCheck(node, project.relative(file.fileName))) continue;
           const names: ts.Identifier[] = [];
           if (ts.isImportDeclaration(node)) {
             walk(node, (n) => {
@@ -106,6 +107,20 @@ export const noDbInRoute = defineRule({
     };
   },
 });
+
+const HEALTH =
+  /(^|\/)(health|healthz|ready|readyz|live|livez|ping|status)(\/|$)/i;
+
+/** A health check has to ask the database itself: `/api/health/route.ts` or `app.get("/health", …)`. */
+function isHealthCheck(node: ts.Node, file: string) {
+  if (HEALTH.test(file.replace(/\/?(route|index)?\.[jt]sx?$/, ""))) return true;
+  return (
+    ts.findAncestor(node, (n) => {
+      const path = ts.isCallExpression(n) && n.arguments[0];
+      return !!path && ts.isStringLiteralLike(path) && HEALTH.test(path.text);
+    }) !== undefined
+  );
+}
 
 /** Types that describe an answer from a library, as opposed to a connection someone has to create. */
 const RAW_ANSWER = /(Response|Result|Row|Document|Snapshot|Cursor)$/;

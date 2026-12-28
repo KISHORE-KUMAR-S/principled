@@ -127,7 +127,7 @@ Each rule starts with the short name of the principle it belongs to, for example
 | `dip/isolated-folders`                 | warn    | Features side by side do not import from each other (does nothing until you set `folders`)  |
 | `dip/no-concrete-dependency`           | warn    | Code asks for a role (Mailer), not for one technology behind it (SmtpMailer)                |
 | `dip/no-infrastructure-import`         | warn    | Business code is given its outside systems, it does not import a ready-made one             |
-| `dip/no-new-service`                   | error   | A class is given its services, it does not create them                                      |
+| `dip/no-new-service`                   | warn    | A class is given its services, it does not create them                                      |
 | `dip/no-vendor-contract`               | warn    | The project's own contracts do not mention a vendor's types                                 |
 | `encapsulation/no-bypassed-check`      | warn    | A field that a method checks before writing is not also writable from outside               |
 | `encapsulation/no-changed-input`       | warn    | A component does not change the objects and arrays its parent gave it                       |
@@ -183,6 +183,30 @@ const socket = new SocketService();
 ```
 
 `/* principled-disable */` covers a whole file.
+
+## Block builds
+
+Errors fail the command (exit code `1`), warnings don't. Only rules that check a plain fact are errors, such as a component that calls `fetch` itself. Rules that need judgement are warnings, because they are sometimes wrong.
+
+To start in an existing project, accept today's problems once and commit the file:
+
+```sh
+npx principled --save-baseline     # writes principled.baseline.json
+```
+
+From then on, only new errors fail:
+
+```yaml
+# GitHub Actions
+- run: npm ci
+- run: npx principled
+```
+
+- Save the baseline again after you fix old problems. Until then, a fixed problem could come back unnoticed.
+- To block on one more rule, set it to `"error"` in `principled.config.json`. To stop a rule from blocking, set it to `"warn"`.
+- If a finding is wrong, add a comment with the reason: `// principled-disable-next-line <rule> -- <reason>`.
+- `--max-warnings 0` also blocks on new warnings. That includes false alarms, so try it for a while first.
+- Don't use `--ai` to block: its answers can change between runs.
 
 ## Limits
 
