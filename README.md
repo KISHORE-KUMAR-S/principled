@@ -50,6 +50,33 @@ With `npm run`, add `-s` when you copy or pipe the prompt, so npm's own lines st
 
 `--ai` adds a Claude review to the rules. It is off by default because it sends your code to Claude: each file, plus the project files it imports. It makes one request per file through the Claude Code CLI with your own sign-in, so it uses your plan or credit. It refuses more than 20 files unless you raise `--ai-max-files`. Its findings are warnings named `<principle>/claude`, and answers can differ between runs.
 
+## The principles it checks
+
+Each rule starts with the short name of the principle it belongs to, for example `srp/class-size`.
+
+### SOLID principles
+
+`--only solid` checks these five.
+
+| Principle                 | Short name | What it means                                                   | Sign that it's broken                                           | Usual fix                          |
+| ------------------------- | ---------- | --------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------- |
+| **S**ingle responsibility | `srp`      | A class or function has one reason to change                    | One class validates an order, saves it and e-mails the customer | Give each job its own class        |
+| **O**pen/closed           | `ocp`      | You can add a new kind of thing without editing code that works | Each new payment type means another `else if`                   | A lookup, or one class per kind    |
+| **L**iskov substitution   | `lsp`      | A subclass works wherever its base class does                   | `Penguin extends Bird`, and `fly()` throws                      | Move `fly()` out of the base class |
+| **I**nterface segregation | `isp`      | Nobody depends on methods they don't use                        | A class leaves half of an interface's methods empty             | Split the interface                |
+| **D**ependency inversion  | `dip`      | Business code depends on a role, not on one technology          | `new SmtpMailer()` inside `OrderService`                        | Pass in a `Mailer`                 |
+
+### OOP concepts
+
+`--only oop` checks these four.
+
+| Concept       | Short name      | What it means                                 | Sign that it's broken                                        | Usual fix                            |
+| ------------- | --------------- | --------------------------------------------- | ------------------------------------------------------------ | ------------------------------------ |
+| Encapsulation | `encapsulation` | An object protects its own data               | Any code can set `account.balance`                           | Make it private and add `withdraw()` |
+| Abstraction   | `abstraction`   | Callers see what something does, not how      | A component sends its own HTTP requests                      | Move the request into a service      |
+| Inheritance   | `inheritance`   | A subclass really is a kind of its base class | `Order extends Logger`, only to call `log()`                 | Keep a `Logger` in a private field   |
+| Polymorphism  | `polymorphism`  | Each type brings its own behaviour            | `if (x instanceof Circle) … else if (x instanceof Square) …` | Give each class its own `area()`     |
+
 ## Rules
 
 | Rule                                   | Default | What it checks                                                                              |
