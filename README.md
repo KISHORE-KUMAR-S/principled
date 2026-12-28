@@ -28,6 +28,7 @@ Or add it to `package.json`:
 | `pillarlint --rules` | Lists the rules |
 | `pillarlint --save-baseline` | Accepts today's problems, so later runs show only new ones |
 | `pillarlint --max-warnings 0` | Fails on warnings too |
+| `pillarlint --format ai` | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem |
 | `pillarlint --format json` | Output for other tools |
 
 Exit codes: `0` passed, `1` problems found, `2` could not run.

@@ -111,7 +111,7 @@ export const maxDepth = {
   create: ({ options, report }) => ({
     class(c) {
       const chain = c.ancestors.map((a) => a.name);
-      if (chain.length > options.max) report(c.node.name ?? c.node, c.name, `${c.name} has ${chain.length} levels above it (max ${options.max}): ${chain.join(' > ')}. Prefer composition`);
+      if (chain.length > options.max) report(c.node.name ?? c.node, c.name, `${c.name} has ${chain.length} levels above it (max ${options.max}): ${chain.join(' > ')}. Hold a helper object instead of adding a level`);
     },
   }),
 };

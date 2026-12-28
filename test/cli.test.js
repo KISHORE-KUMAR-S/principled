@@ -54,6 +54,28 @@ test('mistakes exit with 2 and say why', (t) => {
   }
 });
 
+test('text output reads like a linter', (t) => {
+  const { output } = cli(project(t, { 'src/a.ts': BAD }));
+  assert.equal(output, [
+    '',
+    'src/a.ts',
+    '    1:26  warning  Anyone can overwrite CartStore.items  encapsulation/no-exposed-state',
+    '                   → Make it private or readonly',
+    '',
+    'By principle',
+    '     1  Encapsulation',
+    '',
+    '✖ 1 problem (0 errors, 1 warning) in 1 file',
+  ].join('\n'));
+  assert.equal(cli(project(t, { 'src/a.ts': 'export {};' })).output, '✔ No problems in 1 file');
+});
+
+test('ai output explains each rule once and gives one full line per problem', (t) => {
+  const { output } = cli(project(t, { 'src/a.ts': BAD, 'src/b.ts': BAD }), '--format', 'ai');
+  assert.equal(output.match(/^- encapsulation\/no-exposed-state/gm).length, 1);
+  assert.match(output, /^src\/b\.ts:1:26 \| warn \| encapsulation\/no-exposed-state \| Anyone can overwrite CartStore\.items \| Make it private or readonly$/m);
+});
+
 test('json output', (t) => {
   const cwd = project(t, { 'src/a.ts': BAD });
   const [problem] = JSON.parse(cli(cwd, '--format', 'json').output);

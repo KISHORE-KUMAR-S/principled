@@ -25,7 +25,7 @@ export const noScatteredSwitch = {
             const file = n.getSourceFile();
             return `${project.relative(file.fileName)}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
           });
-          report(nodes[0], key, `${nodes.length} switches use the same cases, so a new case means editing all of them. Also at ${others.join(', ')}`);
+          report(nodes[0], key, `${nodes.length} switches use the same cases, so a new case means editing all of them. Keep one table or class per case. Also at ${others.join(', ')}`);
         }
       },
     };

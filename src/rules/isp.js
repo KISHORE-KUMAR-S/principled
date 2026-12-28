@@ -29,7 +29,7 @@ export const noEmptyImplementation = {
         for (const member of contract?.members.filter((m) => isMethodMember(m) && !m.questionToken) ?? []) {
           const m = c.method(member.name.getText());
           if (!m || !ts.isBlock(m.body) || !(doesNothing(m.body) || onlyThrows(m.body))) continue;
-          report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} ${onlyThrows(m.body) ? 'only throws' : 'does nothing'}, so ${contract.name.text} asks for more than ${c.name} can do`);
+          report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} ${onlyThrows(m.body) ? 'only throws' : 'does nothing'}, so ${contract.name.text} asks for more than ${c.name} can do. Split the interface`);
         }
       }
     },

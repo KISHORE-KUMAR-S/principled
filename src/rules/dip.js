@@ -53,7 +53,7 @@ export const importBoundaries = {
   create: ({ options, project, report }) => ({
     file: eachImport(project, (node, from, to, specifier) => {
       const banned = options.forbid.find((f) => inside(from, f.from) && inside(to, f.to));
-      if (banned) report(node, to, `${banned.from} must not import from ${banned.to} (${specifier})`);
+      if (banned) report(node, to, `${banned.from} must not import from ${banned.to} (${specifier}). Move the shared code down, or pass it in`);
     }),
   }),
 };
@@ -68,7 +68,7 @@ export const isolatedFolders = {
       for (const parent of options.folders) {
         if (!inside(from, parent) || !inside(to, parent)) continue;
         const child = (f) => f.slice(parent.replace(/\/*$/, '/').length).split('/')[0];
-        if (child(from) !== child(to)) report(node, to, `${child(from)} must not import from its sibling ${child(to)} (${specifier})`);
+        if (child(from) !== child(to)) report(node, to, `${child(from)} must not import from its sibling ${child(to)} (${specifier}). Move what both need into a shared folder`);
       }
     }),
   }),

@@ -15,7 +15,7 @@ export const noRefusedOverride = {
         const base = inherited(c, m.name);
         if (!base || !ts.isBlock(base.body) || doesNothing(base.body) || onlyThrows(base.body)) continue;
         if (onlyThrows(m.body) || doesNothing(m.body)) {
-          report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} ${onlyThrows(m.body) ? 'only throws' : 'does nothing'}, so ${c.name} can't stand in for its base class`);
+          report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} ${onlyThrows(m.body) ? 'only throws' : 'does nothing'}, so ${c.name} can't stand in for its base class. Move the method out of the base class, or stop extending it`);
         }
       }
     },
@@ -36,7 +36,7 @@ export const callSuperHook = {
         walk(m.body, (n) => {
           if (ts.isPropertyAccessExpression(n) && n.expression.kind === ts.SyntaxKind.SuperKeyword && n.name.text === m.name) calls = true;
         });
-        if (!calls) report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} never calls super.${m.name}(), so the base class's work is skipped`);
+        if (!calls) report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} never calls super.${m.name}(), so the base class's work is skipped. Call it first`);
       }
     },
   }),

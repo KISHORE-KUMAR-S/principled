@@ -19,7 +19,7 @@ const HELP = `pillarlint [paths...]
 Exit codes: 0 passed, 1 problems found, 2 could not run`;
 
 /** Returns the exit code. */
-export function run(argv, { cwd, out, err }) {
+export function run(argv, { cwd, out, err, color = false }) {
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -54,7 +54,7 @@ export function run(argv, { cwd, out, err }) {
       return out(`Saved ${problems.length} known problems to ${BASELINE_FILE}`), 0;
     }
     const fresh = newProblems(cwd, problems);
-    out(format({ problems: fresh, fileCount, known: problems.length - fresh.length }));
+    out(format({ problems: fresh, fileCount, known: problems.length - fresh.length, color }));
     const errors = fresh.filter((p) => p.severity === 'error').length;
     return errors > 0 || fresh.length - errors > limit ? 1 : 0;
   } catch (e) {

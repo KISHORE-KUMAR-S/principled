@@ -30,12 +30,12 @@ export const functionSize = {
     class(c) {
       for (const m of c.methods) {
         const lines = lineCount(m.node);
-        if (lines > options.maxLines) report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} has ${lines} lines (max ${options.maxLines})`);
+        if (lines > options.maxLines) report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} has ${lines} lines (max ${options.maxLines}). Move steps into smaller, named methods`);
       }
     },
     function(f) {
       const lines = lineCount(f.node);
-      if (!f.isComponent && lines > options.maxLines) report(f.nameNode, f.name, `${f.name} has ${lines} lines (max ${options.maxLines})`);
+      if (!f.isComponent && lines > options.maxLines) report(f.nameNode, f.name, `${f.name} has ${lines} lines (max ${options.maxLines}). Move steps into smaller, named functions`);
     },
   }),
 };
@@ -65,7 +65,7 @@ export const maxDependencies = {
   create: ({ options, report }) => ({
     class(c) {
       const count = c.dependencies.length;
-      if (count > options.max) report(c.node.name ?? c.node, c.name, `${c.name} has ${count} dependencies (max ${options.max})`);
+      if (count > options.max) report(c.node.name ?? c.node, c.name, `${c.name} has ${count} dependencies (max ${options.max}). Group those used together behind one service, or split the class`);
     },
   }),
 };
@@ -95,7 +95,7 @@ export const cohesion = {
       const separate = groups.filter((g) => g.methods.length > 1);
       if (separate.length < 2) return;
       const list = separate.map((g) => `[${g.methods.slice(0, 3).join(', ')}${g.methods.length > 3 ? ', …' : ''}]`).join(' and ');
-      report(c.node.name ?? c.node, c.name, `${c.name} has ${separate.length} groups of methods that share nothing: ${list}`);
+      report(c.node.name ?? c.node, c.name, `${c.name} has ${separate.length} groups of methods that share nothing: ${list}. Give each group its own class`);
     },
   }),
 };
