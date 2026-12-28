@@ -14,6 +14,8 @@ npx principled --init      # optional: writes principled.config.json
 npx principled
 ```
 
+It brings its own copy of TypeScript 6.0 to read your code with, so your project can use any TypeScript version, including 7, or none. Syntax newer than 6.0 may not be understood yet.
+
 To use a version that isn't on npm, make a package file here and add that to your project:
 
 ```sh
