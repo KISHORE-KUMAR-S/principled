@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { rules } from '../src/index.js';
-import { check } from './helpers.js';
+import { rules } from '../src/index.ts';
+import { type Files, check } from './helpers.ts';
 
-const file = (text, name = 'src/a.ts') => ({ [name]: text });
+const file = (text: string, name = 'src/a.ts') => ({ [name]: text });
 const angular = "declare const Injectable: any, Component: any, HttpClient: any, inject: any;\n";
-const lines = (n) => 'x();\n'.repeat(n);
+const lines = (n: number) => 'x();\n'.repeat(n);
 
-/** rule: { bad: [label, files, options?][], good: [...] } */
-const cases = {
+type Case = [label: string, files: Files, options?: object];
+
+const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   'srp/class-size': {
     bad: [['too many methods', file('class A { a() {} b() {} c() {} }'), { maxMethods: 2 }]],
     good: [
@@ -77,7 +78,7 @@ const cases = {
     bad: [
       ['@Injectable', { 'src/s.ts': `${angular}@Injectable() export class Api {}`, 'src/a.ts': "import { Api } from './s'; const a = new Api();" }],
       ['kept in a field, same file', file('class ApiClient {} class A { api = new ApiClient(); }')],
-      ['plain Node.js class', { 'src/s.js': 'export class UserRepository {}', 'src/a.js': "import { UserRepository } from './s.js'; class UserService { constructor() { this.repo = new UserRepository(); } }" }],
+      ['plain Node.js class', { 'src/s.js': 'export class UserRepository {}', 'src/a.js': "import { UserRepository } from './s.ts'; class UserService { constructor() { this.repo = new UserRepository(); } }" }],
     ],
     good: [
       ['wiring outside a class', { 'src/s.ts': 'export class UserRepository {}', 'src/main.ts': "import { UserRepository } from './s'; const repo = new UserRepository();" }],

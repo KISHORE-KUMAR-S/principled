@@ -2,12 +2,21 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { lint, resolveConfig } from '../src/index.js';
+import type { Sample } from './samples.ts';
+import { lint, resolveConfig } from '../src/index.ts';
 
-export const PRINCIPLES = ['srp', 'ocp', 'lsp', 'isp', 'dip', 'encapsulation', 'abstraction', 'inheritance', 'polymorphism'];
+export const PRINCIPLES = ['srp', 'ocp', 'lsp', 'isp', 'dip', 'encapsulation', 'abstraction', 'inheritance', 'polymorphism'] as const;
+export type Principle = (typeof PRINCIPLES)[number];
 
-/** A reviewer turns a sample into { found: principle[], ms, usd }. */
-export async function pillarlint(sample) {
+export interface Review {
+  found: string[];
+  ms: number;
+  usd: number;
+}
+
+export type Reviewer = (sample: Sample) => Promise<Review>;
+
+export const pillarlint: Reviewer = async (sample) => {
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pillarlint-bench-')));
   try {
     for (const [name, text] of Object.entries(sample.files)) {
@@ -20,7 +29,7 @@ export async function pillarlint(sample) {
   } finally {
     fs.rmSync(cwd, { recursive: true });
   }
-}
+};
 
 const SYSTEM = `You review TypeScript and JavaScript for clear violations of the SOLID principles and the four pillars of OOP.
 Report a principle only when the code clearly breaks it and a careful senior reviewer would ask for a change. Many samples are fine: for those, return an empty list.
@@ -35,7 +44,7 @@ const SCHEMA = JSON.stringify({
 });
 
 /** Claude through the Claude Code CLI, with no tools, settings or project context. Uses your own sign-in. */
-export const claude = ({ model, effort }) => async (sample) => {
+export const claude = ({ model, effort }: { model: string; effort: string }): Reviewer => async (sample) => {
   const prompt = Object.entries(sample.files).map(([name, text]) => `<file path="${name}">\n${text}\n</file>`).join('\n');
   const args = [
     '-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
@@ -44,11 +53,11 @@ export const claude = ({ model, effort }) => async (sample) => {
   const reply = JSON.parse(await exec('claude', args, prompt));
   const found = reply.structured_output?.violations;
   if (reply.is_error || !Array.isArray(found)) throw new Error(`No usable answer from Claude: ${reply.result ?? reply.subtype}`);
-  return { found: [...new Set(found)], ms: reply.duration_ms, usd: reply.total_cost_usd };
+  return { found: [...new Set<string>(found)], ms: reply.duration_ms, usd: reply.total_cost_usd };
 };
 
-function exec(command, args, input) {
-  return new Promise((resolve, reject) => {
+function exec(command: string, args: string[], input: string) {
+  return new Promise<string>((resolve, reject) => {
     const child = spawn(command, args, { cwd: os.tmpdir(), timeout: 120_000 });
     let out = '';
     let err = '';

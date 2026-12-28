@@ -1,6 +1,7 @@
-import { rules } from './rules/index.js';
+import type { Problem } from './types.ts';
+import { rules } from './rules/index.ts';
 
-const NAMES = {
+const NAMES: Record<string, string> = {
   srp: 'Single responsibility',
   ocp: 'Open/closed',
   lsp: 'Liskov substitution',
@@ -14,19 +15,27 @@ const NAMES = {
 const CODES = { bold: 1, dim: 2, underline: 4, red: 31, green: 32, yellow: 33, cyan: 36 };
 
 /** Rules write their message as "what is wrong. What to do". */
-function splitMessage(message) {
-  const [, what, fix] = message.match(/^(.*?)(?:\. ([A-Z].*))?$/s);
+function splitMessage(message: string) {
+  const [, what, fix] = message.match(/^(.*?)(?:\. ([A-Z].*))?$/s) ?? [message, message];
   return { what, fix };
 }
 
-function severityCounts(problems) {
+function severityCounts(problems: Problem[]) {
   const errors = problems.filter((p) => p.severity === 'error').length;
   return { errors, warnings: problems.length - errors };
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export const formatters = {
+interface Report {
+  problems: Problem[];
+  fileCount: number;
+  /** How many problems the baseline hid. */
+  known: number;
+  color: boolean;
+}
+
+export const formatters: Record<string, (report: Report) => string> = {
   json: ({ problems }) => JSON.stringify(problems, null, 2),
 
   /** For AI assistants: how to act, each rule explained once, then one self-contained line per problem. */
@@ -58,9 +67,9 @@ export const formatters = {
 
   /** Laid out like ESLint: a heading per file, a line per problem, and the suggested fix below it. */
   text({ problems, fileCount, known, color }) {
-    const paint = (style, text) => (color ? `\x1b[${CODES[style]}m${text}\x1b[0m` : text);
+    const paint = (style: keyof typeof CODES, text: string) => (color ? `\x1b[${CODES[style]}m${text}\x1b[0m` : text);
     const out = [];
-    let file;
+    let file: string | undefined;
     for (const p of problems) {
       if (p.file !== file) out.push('', paint('underline', (file = p.file)));
       const isError = p.severity === 'error';
@@ -74,7 +83,7 @@ export const formatters = {
     const hidden = known ? ` (${plural(known, 'known problem')} hidden by the baseline)` : '';
     if (!problems.length) return paint('green', `✔ No problems in ${plural(fileCount, 'file')}${hidden}`);
 
-    const counts = new Map();
+    const counts = new Map<string, number>();
     for (const p of problems) counts.set(p.rule.split('/')[0], (counts.get(p.rule.split('/')[0]) ?? 0) + 1);
     out.push('', paint('bold', 'By principle'));
     for (const [id, count] of [...counts].sort((a, b) => b[1] - a[1])) out.push(`  ${String(count).padStart(4)}  ${NAMES[id]}`);

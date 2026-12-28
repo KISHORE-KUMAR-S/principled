@@ -1,46 +1,49 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { isMethodMember, walk } from './ast.js';
+import { isMethodMember, walk } from './ast.ts';
 
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'public', '__tests__', '__mocks__']);
 const SOURCE = /(?<!\.d|\.spec|\.test|\.min|\.config)\.[cm]?[jt]sx?$/;
 
 /** The files being linted, and the type information behind them. */
 export class Project {
-  #checker;
-  #own;
+  readonly cwd: string;
+  readonly files: ts.SourceFile[];
+  readonly #options: ts.CompilerOptions;
+  readonly #checker: ts.TypeChecker;
+  readonly #own: Set<string>;
 
-  constructor({ cwd, paths, ignore }) {
+  constructor({ cwd, paths, ignore }: { cwd: string; paths: string[]; ignore: string[] }) {
     this.cwd = cwd;
-    this.options = readCompilerOptions(cwd);
+    this.#options = readCompilerOptions(cwd);
     const ignored = ignore.map((p) => path.resolve(cwd, p));
-    const isIgnored = (file) => ignored.some((i) => file === i || file.startsWith(i + path.sep));
+    const isIgnored = (file: string) => ignored.some((i) => file === i || file.startsWith(i + path.sep));
     const names = [...new Set(paths.flatMap((p) => findSources(path.resolve(cwd, p))))].filter((f) => !isIgnored(f));
     this.#own = new Set(names.map(posix));
-    const program = ts.createProgram(names, this.options);
+    const program = ts.createProgram(names, this.#options);
     this.#checker = program.getTypeChecker();
     this.files = program.getSourceFiles().filter((f) => this.#own.has(f.fileName));
   }
 
-  relative(file) {
+  relative(file: string) {
     return posix(path.relative(this.cwd, file));
   }
 
-  isOwn(node) {
+  isOwn(node: ts.Node) {
     return this.#own.has(node.getSourceFile().fileName);
   }
 
-  typeOf(node) {
+  typeOf(node: ts.Node) {
     return this.#checker.getTypeAtLocation(node);
   }
 
-  typeName(type) {
+  typeName(type: ts.Type) {
     return this.#checker.typeToString(type);
   }
 
   /** The declarations a name points to, following imports. */
-  declarationsOf(node) {
+  declarationsOf(node: ts.Node | undefined): ts.Declaration[] {
     const target = node && (ts.isTypeReferenceNode(node) ? node.typeName : node);
     let symbol = target && this.#checker.getSymbolAtLocation(target);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.#checker.getAliasedSymbol(symbol);
@@ -48,27 +51,26 @@ export class Project {
   }
 
   /** The package an identifier was imported or required from. */
-  packageOf(identifier) {
+  packageOf(identifier: ts.Identifier): string | undefined {
     for (const d of this.#checker.getSymbolAtLocation(identifier)?.declarations ?? []) {
-      const load = ts.findAncestor(d, (n) => ts.isImportDeclaration(n) || (ts.isVariableDeclaration(n) && n.initializer?.getText().startsWith('require(')));
-      const target = load && (ts.isImportDeclaration(load) ? load.moduleSpecifier : load.initializer.arguments?.[0]);
+      const target = ts.findAncestor(d, ts.isImportDeclaration)?.moduleSpecifier ?? requiredModule(d);
       if (target && ts.isStringLiteralLike(target)) return target.text;
     }
     return undefined;
   }
 
-  classOf(node) {
+  classOf(node: ts.Node | undefined): ts.ClassDeclaration | undefined {
     return this.declarationsOf(node).find(ts.isClassDeclaration);
   }
 
   /** True for a type you can call methods on, as opposed to plain data. */
-  hasBehaviour(node) {
+  hasBehaviour(node: ts.Node | undefined): boolean {
     return this.declarationsOf(node).some((d) => ts.isClassDeclaration(d) || (ts.isInterfaceDeclaration(d) && d.members.some(isMethodMember)));
   }
 
   /** Every module a file loads through import, export-from, require() or import(), as { node, specifier }. */
-  importsOf(file) {
-    const found = [];
+  importsOf(file: ts.SourceFile): { node: ts.Node; specifier: string }[] {
+    const found: { node: ts.Node; specifier: string }[] = [];
     walk(file, (n) => {
       const isLoad = ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || n.expression.getText() === 'require');
       const target = ts.isImportDeclaration(n) || ts.isExportDeclaration(n) ? n.moduleSpecifier : isLoad ? n.arguments[0] : undefined;
@@ -78,17 +80,24 @@ export class Project {
   }
 
   /** The file an import specifier resolves to, relative to the project, if any. */
-  resolveImport(specifier, fromFile) {
-    const found = ts.resolveModuleName(specifier, fromFile, this.options, ts.sys).resolvedModule;
+  resolveImport(specifier: string, fromFile: string): string | undefined {
+    const found = ts.resolveModuleName(specifier, fromFile, this.#options, ts.sys).resolvedModule;
     return found && !found.isExternalLibraryImport ? this.relative(found.resolvedFileName) : undefined;
   }
 }
 
-function posix(file) {
+/** The 'x' in `const { a } = require('x')` or `const a = require('x').b`. */
+function requiredModule(declaration: ts.Node): ts.Expression | undefined {
+  let value = ts.findAncestor(declaration, ts.isVariableDeclaration)?.initializer;
+  while (value && ts.isPropertyAccessExpression(value)) value = value.expression;
+  return value && ts.isCallExpression(value) && value.expression.getText() === 'require' ? value.arguments[0] : undefined;
+}
+
+function posix(file: string): string {
   return file.split(path.sep).join('/');
 }
 
-function findSources(target) {
+function findSources(target: string): string[] {
   const stat = fs.statSync(target, { throwIfNoEntry: false });
   if (!stat) throw new Error(`No such file or folder: ${target}`);
   if (stat.isFile()) return [target];
@@ -99,7 +108,7 @@ function findSources(target) {
   });
 }
 
-function readCompilerOptions(cwd) {
+function readCompilerOptions(cwd: string): ts.CompilerOptions {
   const always = { noEmit: true, skipLibCheck: true, allowJs: true, checkJs: false, incremental: false, composite: false };
   const file = ts.findConfigFile(cwd, ts.sys.fileExists) ?? ts.findConfigFile(cwd, ts.sys.fileExists, 'jsconfig.json');
   if (!file) {
@@ -113,7 +122,7 @@ function readCompilerOptions(cwd) {
   return { ...options, ...always };
 }
 
-function readJson(file) {
+function readJson(file: string) {
   const { config, error } = ts.readConfigFile(file, ts.sys.readFile);
   if (error) throw new Error(`Cannot read ${file}: ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`);
   return config;

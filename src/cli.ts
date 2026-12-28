@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { BASELINE_FILE, newProblems, saveBaseline } from './baseline.js';
-import { CONFIG_FILE, loadConfig, starterConfig } from './config.js';
-import { lint } from './engine.js';
-import { formatters } from './formatters.js';
-import { rules } from './rules/index.js';
+import { BASELINE_FILE, newProblems, saveBaseline } from './baseline.ts';
+import { CONFIG_FILE, loadConfig, starterConfig } from './config.ts';
+import { lint } from './engine.ts';
+import { formatters } from './formatters.ts';
+import { rules } from './rules/index.ts';
 
 const HELP = `pillarlint [paths...]
 
@@ -18,8 +18,15 @@ const HELP = `pillarlint [paths...]
 
 Exit codes: 0 passed, 1 problems found, 2 could not run`;
 
+interface Terminal {
+  cwd: string;
+  out: (text: string) => void;
+  err: (text: string) => void;
+  color?: boolean;
+}
+
 /** Returns the exit code. */
-export function run(argv, { cwd, out, err, color = false }) {
+export function run(argv: string[], { cwd, out, err, color = false }: Terminal): number {
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -58,12 +65,12 @@ export function run(argv, { cwd, out, err, color = false }) {
     const errors = fresh.filter((p) => p.severity === 'error').length;
     return errors > 0 || fresh.length - errors > limit ? 1 : 0;
   } catch (e) {
-    err(`pillarlint: ${e.message}`);
+    err(`pillarlint: ${(e as Error).message}`);
     return 2;
   }
 }
 
-function init(cwd, out) {
+function init(cwd: string, out: Terminal['out']): number {
   const file = path.join(cwd, CONFIG_FILE);
   if (fs.existsSync(file)) throw new Error(`${CONFIG_FILE} already exists`);
   fs.writeFileSync(file, JSON.stringify(starterConfig(cwd), null, 2) + '\n');

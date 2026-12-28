@@ -1,13 +1,14 @@
 import ts from 'typescript';
-import { walk } from './ast.js';
-import { ClassModel } from './class-model.js';
-import { functionsIn } from './function-model.js';
-import { Project } from './project.js';
+import type { Config, Problem } from './types.ts';
+import { walk } from './ast.ts';
+import { ClassModel } from './class-model.ts';
+import { functionsIn } from './function-model.ts';
+import { Project } from './project.ts';
 
 /** Runs the configured rules and returns the problems, sorted by file and line. */
-export function lint(config, cwd) {
+export function lint(config: Config, cwd: string): { problems: Problem[]; fileCount: number } {
   const project = new Project({ cwd, paths: config.paths, ignore: config.ignore });
-  const problems = [];
+  const problems: Problem[] = [];
   const checks = config.rules.map(({ rule, severity, options }) =>
     rule.create({
       options,
@@ -41,12 +42,13 @@ export function lint(config, cwd) {
 }
 
 /** `pillarlint-disable [rules]` covers the file, `pillarlint-disable-next-line [rules]` the next line. */
-function isDisabled(file, line, rule) {
+function isDisabled(file: ts.SourceFile, line: number, rule: string): boolean {
   const lines = file.text.split(/\r?\n/);
-  const covers = (text, directive) => {
+  const covers = (text: string | undefined, directive: string) => {
     const match = text?.match(new RegExp(`(?://|/\\*)\\s*${directive}(?![\\w-])([^*\\n]*)`));
-    const listed = match?.[1].split('--')[0].split(/[\s,]+/).filter(Boolean);
-    return Boolean(match) && (listed.length === 0 || listed.includes(rule));
+    if (!match) return false;
+    const listed = match[1].split('--')[0].split(/[\s,]+/).filter(Boolean);
+    return listed.length === 0 || listed.includes(rule);
   };
   return covers(lines[line - 1], 'pillarlint-disable-next-line') || lines.some((l) => covers(l, 'pillarlint-disable'));
 }

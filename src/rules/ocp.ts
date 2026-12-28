@@ -1,12 +1,13 @@
 import ts from 'typescript';
+import { defineRule } from '../types.ts';
 
-export const noScatteredSwitch = {
+export const noScatteredSwitch = defineRule({
   id: 'ocp/no-scattered-switch',
   description: 'The same set of cases is not switched on in many places',
   severity: 'warn',
   options: { maxSwitches: 2, minCases: 3 },
   create({ options, project, report }) {
-    const byType = new Map();
+    const byType = new Map<string, ts.SwitchStatement[]>();
     return {
       node(node) {
         if (!ts.isSwitchStatement(node)) return;
@@ -30,9 +31,9 @@ export const noScatteredSwitch = {
       },
     };
   },
-};
+});
 
-export const noTypeChain = {
+export const noTypeChain = defineRule({
   id: 'ocp/no-type-chain',
   description: 'Behaviour for each kind of thing is not one long if/else chain on its name',
   severity: 'warn',
@@ -40,8 +41,8 @@ export const noTypeChain = {
   create: ({ options, report }) => ({
     node(node) {
       if (!ts.isIfStatement(node) || (ts.isIfStatement(node.parent) && node.parent.elseStatement === node)) return;
-      const names = new Map(); // compared value -> names it is compared with
-      for (let n = node; n && ts.isIfStatement(n); n = n.elseStatement) {
+      const names = new Map<string, string[]>(); // compared value -> names it is compared with
+      for (let n: ts.Statement | undefined = node; n && ts.isIfStatement(n); n = n.elseStatement) {
         const e = n.expression;
         if (!ts.isBinaryExpression(e) || !ts.isStringLiteralLike(e.right)) continue;
         if (![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(e.operatorToken.kind)) continue;
@@ -54,4 +55,4 @@ export const noTypeChain = {
       }
     },
   }),
-};
+});

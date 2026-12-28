@@ -1,9 +1,11 @@
 import ts from 'typescript';
-import { HOOKS, doesNothing, onlyThrows, walk } from '../ast.js';
+import { HOOKS, doesNothing, onlyThrows, walk } from '../ast.ts';
+import type { ClassModel } from '../class-model.ts';
+import { defineRule } from '../types.ts';
 
-const inherited = (c, name) => c.ancestors.map((a) => a.method(name)).find(Boolean);
+const inherited = (c: ClassModel, name: string) => c.ancestors.map((a) => a.method(name)).find(Boolean);
 
-export const noRefusedOverride = {
+export const noRefusedOverride = defineRule({
   id: 'lsp/no-refused-override',
   description: 'A subclass does not switch off a method it inherits',
   severity: 'error',
@@ -20,9 +22,9 @@ export const noRefusedOverride = {
       }
     },
   }),
-};
+});
 
-export const callSuperHook = {
+export const callSuperHook = defineRule({
   id: 'lsp/call-super-hook',
   description: 'An overridden Angular lifecycle hook calls the inherited one',
   severity: 'error',
@@ -40,4 +42,4 @@ export const callSuperHook = {
       }
     },
   }),
-};
+});

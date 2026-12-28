@@ -8,9 +8,11 @@ It finds warning signs. It can't prove that a design is good, so treat a clean r
 
 ## Use it
 
-It isn't published to npm yet, so install it from this folder:
+It isn't published to npm yet, so build it once and install it from this folder:
 
 ```sh
+cd /path/to/pillarlint && npm install   # also builds dist/
+cd /path/to/your-project
 npm install --save-dev "/path/to/pillarlint"
 npx pillarlint --init      # optional: writes pillarlint.config.json
 npx pillarlint
@@ -128,4 +130,14 @@ The two work well together: pillarlint on every commit, Claude for the design qu
 
 ## Add a rule
 
-A rule is an object with `id`, `description`, `severity`, `options` and `create()`. Export it from a file in `src/rules/` and add a good and a bad case to `test/rules.test.js` (a test fails if you forget). Run the tests with `npm test`.
+A rule is an object with `id`, `description`, `severity`, `options` and `create()`. Export it from a file in `src/rules/` and add a good and a bad case to `test/rules.test.js` (a test fails if you forget). 
+
+## Develop
+
+Written in TypeScript. The tests and benchmark run the source directly, which needs Node 22.18 or newer; the built version in `dist/` runs on Node 20 or newer.
+
+| Command | What it does |
+|---|---|
+| `npm test` | Runs the tests |
+| `npm run typecheck` | Checks the types |
+| `npm run build` | Compiles `src/` to `dist/`. Needed after every change, because `pillarlint` runs from there |

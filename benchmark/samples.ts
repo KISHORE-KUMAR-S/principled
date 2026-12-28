@@ -1,14 +1,25 @@
+import type { Principle } from './reviewers.ts';
+
 /**
  * Labelled samples. `principles` lists every answer that counts as right; an empty list means clean code.
  * Rules are improved from the `tune` set only. The `held-out` set is for scoring: don't fix a rule because
  * of a case in it, or the score stops meaning anything.
  */
 const ng = "import { Component, Injectable, inject } from '@angular/core';\n";
-const s = (split, id, principles, files) => ({ split, id, principles, files: typeof files === 'string' ? { 'src/a.ts': files } : files });
-const tune = (...args) => s('tune', ...args);
-const held = (...args) => s('held-out', ...args);
+export interface Sample {
+  split: 'tune' | 'held-out';
+  id: string;
+  principles: Principle[];
+  files: Record<string, string>;
+}
 
-export const samples = [
+type Args = [id: string, principles: Principle[], files: string | Record<string, string>];
+
+const s = (split: Sample['split'], ...[id, principles, files]: Args): Sample => ({ split, id, principles, files: typeof files === 'string' ? { 'src/a.ts': files } : files });
+const tune = (...args: Args) => s('tune', ...args);
+const held = (...args: Args) => s('held-out', ...args);
+
+export const samples: Sample[] = [
   // ---------------------------------------------------------------- tune: problems
   tune('monthly-report', ['srp'], `import fs from 'node:fs';
 import nodemailer from 'nodemailer';

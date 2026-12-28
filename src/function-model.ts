@@ -1,14 +1,30 @@
 import ts from 'typescript';
-import { hasModifier, walk } from './ast.js';
+import type { Project } from './project.ts';
+import { hasModifier, walk } from './ast.ts';
+
+type FunctionNode = ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression;
+
+interface FunctionParts {
+  name: string;
+  nameNode: ts.Node;
+  node: FunctionNode;
+  propsType?: ts.TypeNode;
+}
 
 /** One top-level function, with the React facts the rules need. */
-class FunctionModel {
-  constructor({ name, nameNode, node, propsType }, project) {
+export class FunctionModel {
+  readonly name: string;
+  readonly nameNode: ts.Node;
+  readonly node: FunctionNode;
+  readonly #propsType?: ts.TypeNode;
+  readonly #project: Project;
+
+  constructor({ name, nameNode, node, propsType }: FunctionParts, project: Project) {
     this.name = name;
     this.nameNode = nameNode;
     this.node = node;
-    this.propsType = propsType ?? node.parameters[0]?.type;
-    this.project = project;
+    this.#propsType = propsType ?? node.parameters[0]?.type;
+    this.#project = project;
   }
 
   get isComponent() {
@@ -34,12 +50,12 @@ class FunctionModel {
   }
 
   get propCount() {
-    const type = this.propsType;
+    const type = this.#propsType;
     if (type) {
-      const literal = [type, ...this.project.declarationsOf(ts.isTypeReferenceNode(type) ? type : undefined)]
+      const literal = [type, ...this.#project.declarationsOf(ts.isTypeReferenceNode(type) ? type : undefined)]
         .map((d) => (ts.isTypeAliasDeclaration(d) ? d.type : d))
         .flatMap((d) => (ts.isIntersectionTypeNode(d) ? d.types : [d]))
-        .filter((d) => ts.isTypeLiteralNode(d) || (ts.isInterfaceDeclaration(d) && this.project.isOwn(d)));
+        .filter((d): d is ts.TypeLiteralNode | ts.InterfaceDeclaration => ts.isTypeLiteralNode(d) || (ts.isInterfaceDeclaration(d) && this.#project.isOwn(d)));
       return literal.reduce((sum, d) => sum + d.members.length, 0);
     }
     const first = this.node.parameters[0]?.name;
@@ -47,9 +63,9 @@ class FunctionModel {
   }
 }
 
-export function functionsIn(file, project) {
-  const found = [];
-  const add = (name, nameNode, value, propsType) => {
+export function functionsIn(file: ts.SourceFile, project: Project): FunctionModel[] {
+  const found: FunctionModel[] = [];
+  const add = (name: string, nameNode: ts.Node, value: ts.Node, propsType?: ts.TypeNode) => {
     const fn = unwrap(value);
     if (fn?.body) found.push(new FunctionModel({ name, nameNode, node: fn, propsType }, project));
   };
@@ -68,7 +84,7 @@ export function functionsIn(file, project) {
 }
 
 /** Finds the function inside wrappers such as memo(forwardRef(…)). */
-function unwrap(node) {
+function unwrap(node: ts.Node): FunctionNode | undefined {
   if (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return node;
   const isWrapper = ts.isCallExpression(node) && /^(React\.)?(memo|forwardRef|observer)$/.test(node.expression.getText());
   return isWrapper && node.arguments[0] ? unwrap(node.arguments[0]) : undefined;

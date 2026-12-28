@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { run } from '../src/cli.js';
-import { project } from './helpers.js';
+import { run } from '../src/cli.ts';
+import { project } from './helpers.ts';
 
 const BAD = 'export class CartStore { items = []; }\n';
-const cli = (cwd, ...args) => {
-  const output = [];
+const cli = (cwd: string, ...args: string[]) => {
+  const output: string[] = [];
   const code = run(args, { cwd, out: (s) => output.push(s), err: (s) => output.push(s) });
   return { code, output: output.join('\n') };
 };
@@ -33,7 +33,7 @@ test('the baseline hides known problems, even after they move, but not new ones'
 });
 
 test('comments switch rules off', (t) => {
-  const quiet = (text) => cli(project(t, { 'src/a.ts': text }), '--max-warnings', '0').code;
+  const quiet = (text: string) => cli(project(t, { 'src/a.ts': text }), '--max-warnings', '0').code;
   assert.equal(quiet('export class CartStore {\n  // pillarlint-disable-next-line encapsulation/no-exposed-state -- legacy\n  items = [];\n}'), 0);
   assert.equal(quiet(`/* pillarlint-disable */\n${BAD}`), 0);
   assert.equal(quiet(`// pillarlint-disable srp/cohesion\n${BAD}`), 1);
@@ -72,7 +72,7 @@ test('text output reads like a linter', (t) => {
 
 test('ai output explains each rule once and gives one full line per problem', (t) => {
   const { output } = cli(project(t, { 'src/a.ts': BAD, 'src/b.ts': BAD }), '--format', 'ai');
-  assert.equal(output.match(/^- encapsulation\/no-exposed-state/gm).length, 1);
+  assert.equal(output.match(/^- encapsulation\/no-exposed-state/gm)?.length, 1);
   assert.match(output, /^src\/b\.ts:1:26 \| warn \| encapsulation\/no-exposed-state \| Anyone can overwrite CartStore\.items \| Make it private or readonly$/m);
 });
 

@@ -1,16 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { hasModifier, walk } from './ast.js';
+import type { Project } from './project.ts';
+import { hasModifier, walk } from './ast.ts';
 
 const SERVICE_NAME = /(Service|Repository|Store|Controller|Manager|Gateway)$/;
 
+export interface Method {
+  name: string;
+  node: ts.ClassElement & { name: ts.PropertyName };
+  body: ts.ConciseBody;
+}
+
 /** One class, with the framework facts the rules need. */
 export class ClassModel {
-  #project;
-  #templateWords;
+  readonly node: ts.ClassDeclaration;
+  readonly name: string;
+  readonly decorators: Map<string, ts.CallExpression>;
+  readonly #project: Project;
+  #templateWords?: Set<string>;
 
-  constructor(node, project) {
+  constructor(node: ts.ClassDeclaration, project: Project) {
     this.node = node;
     this.name = node.name?.text ?? '(anonymous class)';
     this.#project = project;
@@ -18,7 +28,7 @@ export class ClassModel {
       (ts.getDecorators(node) ?? [])
         .map((d) => d.expression)
         .filter(ts.isCallExpression)
-        .map((call) => [call.expression.getText(), call]),
+        .map((call): [string, ts.CallExpression] => [call.expression.getText(), call]),
     );
   }
 
@@ -41,62 +51,68 @@ export class ClassModel {
   }
 
   /** Methods, accessors and arrow-function fields, as { name, node, body }. */
-  get methods() {
+  get methods(): Method[] {
     return this.node.members.flatMap((member) => {
       if (hasModifier(member, ts.SyntaxKind.StaticKeyword) || !member.name) return [];
       const fn = ts.isPropertyDeclaration(member) ? member.initializer : member;
       const callable = fn && (ts.isMethodDeclaration(fn) || ts.isAccessor(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn));
-      return callable && fn.body ? [{ name: member.name.getText(), node: member, body: fn.body }] : [];
+      return callable && fn.body ? [{ name: member.name.getText(), node: member as Method['node'], body: fn.body }] : [];
     });
   }
 
-  method(name) {
+  method(name: string) {
     return this.methods.find((m) => m.name === name);
   }
 
   /** What the class is given: constructor parameters and `inject()` fields. */
-  get dependencies() {
-    const params = this.node.members.find((m) => ts.isConstructorDeclaration(m) && m.body)?.parameters ?? [];
+  get dependencies(): string[] {
+    const params = this.node.members.filter(ts.isConstructorDeclaration).find((m) => m.body)?.parameters ?? [];
     const fromConstructor = params
       .filter((p) => this.isManaged || this.#project.hasBehaviour(p.type))
       .map((p) => p.type?.getText() ?? p.name.getText());
     const fromInject = this.node.members
-      .filter((m) => ts.isPropertyDeclaration(m) && m.initializer)
+      .filter(ts.isPropertyDeclaration)
       .flatMap((m) => {
-        const tokens = [];
-        const visit = (n) => {
+        const tokens: string[] = [];
+        const visit = (n: ts.Node) => {
           if (ts.isFunctionLike(n)) return;
-          if (ts.isCallExpression(n) && n.expression.getText() === 'inject') tokens.push(n.arguments[0]?.getText());
+          if (ts.isCallExpression(n) && n.expression.getText() === 'inject') tokens.push(n.arguments[0]?.getText() ?? '');
           ts.forEachChild(n, visit);
         };
-        visit(m.initializer);
+        if (m.initializer) visit(m.initializer);
         return tokens;
       });
     return [...fromConstructor, ...fromInject];
   }
 
   /** The class this one extends, when it is part of the linted project. */
-  get base() {
+  get base(): ClassModel | undefined {
     const clause = this.node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
     const node = clause && this.#project.classOf(clause.types[0].expression);
     return node && this.#project.isOwn(node) ? new ClassModel(node, this.#project) : undefined;
   }
 
-  get ancestors() {
-    const found = [];
-    for (let c = this.base; c && !found.some((a) => a.node === c.node); c = c.base) found.push(c);
+  get ancestors(): ClassModel[] {
+    const found: ClassModel[] = [];
+    let next = this.base;
+    while (next) {
+      const { node } = next;
+      if (found.some((a) => a.node === node)) break;
+      found.push(next);
+      next = next.base;
+    }
     return found;
   }
 
   /** Every identifier in the component's template (inline or templateUrl). */
-  get templateWords() {
+  get templateWords(): Set<string> {
     return (this.#templateWords ??= new Set(this.#templateText().match(/[A-Za-z_$][\w$]*/g)));
   }
 
-  #templateText() {
+  #templateText(): string {
     const meta = this.decorators.get('Component')?.arguments[0];
     if (!meta || !ts.isObjectLiteralExpression(meta)) return '';
-    const value = (key) => meta.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === key)?.initializer;
+    const value = (key: string) => meta.properties.filter(ts.isPropertyAssignment).find((p) => p.name.getText() === key)?.initializer;
     const inline = value('template');
     if (inline) return inline.getText();
     const url = value('templateUrl');
@@ -106,8 +122,8 @@ export class ClassModel {
   }
 
   /** Names read or written through `this` inside a node, or null if `this` itself escapes. */
-  static membersUsed(node) {
-    const names = new Set();
+  static membersUsed(node: ts.Node): Set<string> | null {
+    const names = new Set<string>();
     let escapes = false;
     walk(node, (n) => {
       if (n.kind !== ts.SyntaxKind.ThisKeyword) return;
