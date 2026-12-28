@@ -1,8 +1,8 @@
-import ts from 'typescript';
-import { walk } from '../ast.ts';
-import { DATABASES } from '../packages.ts';
-import { isRoute } from '../routes.ts';
-import { defineRule } from '../types.ts';
+import ts from "typescript";
+import { type NamedFunction, namedFunctions, some, walk } from "../ast.ts";
+import { DATABASES, isVendor } from "../packages.ts";
+import { isRoute } from "../routes.ts";
+import { defineRule } from "../types.ts";
 
 export const noHttpInComponent = defineRule({
   id: "abstraction/no-http-in-component",
@@ -104,5 +104,233 @@ export const noDbInRoute = defineRule({
         }
       },
     };
+  },
+});
+
+/** Types that describe an answer from a library, as opposed to a connection someone has to create. */
+const RAW_ANSWER = /(Response|Result|Row|Document|Snapshot|Cursor)$/;
+
+export const noLeakedResponse = defineRule({
+  id: "abstraction/no-leaked-response",
+  description:
+    "Data access does not hand its library's raw response to the rest of the app",
+  severity: "warn",
+  options: {},
+  create({ project, report }) {
+    const rawIn = (node: ts.Node | undefined) => {
+      let raw: string | undefined;
+      if (node)
+        walk(node, (n) => {
+          if (
+            !ts.isTypeReferenceNode(n) ||
+            !ts.isIdentifier(n.typeName) ||
+            !RAW_ANSWER.test(n.typeName.text)
+          )
+            return;
+          const from = project.packageOf(n.typeName) ?? "";
+          if (isVendor(from) || from === "@angular/common/http")
+            raw = n.typeName.text;
+        });
+      return raw;
+    };
+    return {
+      class(c) {
+        for (const m of c.methods) {
+          if (
+            !ts.isMethodDeclaration(m.node) ||
+            ts.isPrivateIdentifier(m.node.name) ||
+            m.node.modifiers?.some((x) =>
+              [
+                ts.SyntaxKind.PrivateKeyword,
+                ts.SyntaxKind.ProtectedKeyword,
+              ].includes(x.kind),
+            )
+          )
+            continue;
+          const raw = rawIn(m.node.type);
+          if (raw)
+            report(
+              m.node.name,
+              `${c.name}.${m.name}`,
+              `${c.name}.${m.name} returns a raw ${raw}, so its callers have to know the library behind it. Return your own type`,
+            );
+        }
+      },
+      function(f) {
+        if (/interceptor/i.test(f.name)) return; // works on raw responses by definition
+        // const [response] = useState<AxiosResponse>(); … return response;
+        let raw = rawIn(f.node.type);
+        if (!raw && /^use[A-Z]/.test(f.name)) {
+          walk(f.node, (n) => {
+            if (
+              !ts.isVariableDeclaration(n) ||
+              !ts.isArrayBindingPattern(n.name) ||
+              !n.initializer
+            )
+              return;
+            const state = n.name.elements[0]?.getText();
+            const isReturned = some(
+              f.node,
+              (r) =>
+                ts.isReturnStatement(r) &&
+                r.expression !== undefined &&
+                some(
+                  r.expression,
+                  (x) => ts.isIdentifier(x) && x.text === state,
+                ),
+            );
+            if (isReturned) raw ??= rawIn(n.initializer);
+          });
+        }
+        if (raw)
+          report(
+            f.nameNode,
+            f.name,
+            `${f.name} returns a raw ${raw}, so its callers have to know the library behind it. Return your own type`,
+          );
+      },
+    };
+  },
+});
+
+export const noRepeatedParsing = defineRule({
+  id: "abstraction/no-repeated-parsing",
+  description: "Only one place knows how a value is packed into a string",
+  severity: "warn",
+  options: { max: 1 },
+  create({ options, report }) {
+    const places = new Map<string, { at: ts.Node; functions: Set<string> }>();
+    return {
+      file(file) {
+        for (const f of namedFunctions(file)) {
+          walk(f.body, (n) => {
+            // order.slot.split('|')
+            if (
+              !ts.isCallExpression(n) ||
+              !ts.isPropertyAccessExpression(n.expression) ||
+              n.expression.name.text !== "split"
+            )
+              return;
+            const { expression } = n.expression;
+            const [by] = n.arguments;
+            if (
+              !ts.isPropertyAccessExpression(expression) ||
+              !by ||
+              !ts.isStringLiteralLike(by) ||
+              !by.text.trim()
+            )
+              return;
+            if (
+              /(name|path|url|email|text|content|body|csv|date|type|version)$/i.test(
+                expression.name.text,
+              )
+            )
+              return; // widely known formats
+            const key = `${expression.name.text}.split(${by.getText()})`;
+            const entry = places.get(key) ?? { at: n, functions: new Set() };
+            entry.functions.add(f.name);
+            places.set(key, entry);
+          });
+        }
+      },
+      finish() {
+        for (const [key, { at, functions }] of places) {
+          if (functions.size > options.max)
+            report(
+              at,
+              key,
+              `${[...functions].join(" and ")} each take this value apart with ${key}. Do it once, and give the parts names`,
+            );
+        }
+      },
+    };
+  },
+});
+
+export const noMagicIndex = defineRule({
+  id: "abstraction/no-magic-index",
+  description: "UI code reads named fields, not row[3]",
+  severity: "warn",
+  options: { max: 3 },
+  create({ options, report }) {
+    const check = (at: ts.Node, name: string, text: string) => {
+      const indexes = new Map<string, Set<string>>();
+      for (const [, variable, index] of text.matchAll(
+        /(?<![\w$.])([A-Za-z_$][\w$]*)\[(\d+)\]/g,
+      ))
+        indexes.set(variable, (indexes.get(variable) ?? new Set()).add(index));
+      for (const [variable, used] of indexes) {
+        if (used.size > options.max && !/match/i.test(variable))
+          report(
+            at,
+            `${name}.${variable}`,
+            `${name} has to know what each position of ${variable} means (${[...used].map((i) => `[${i}]`).join(", ")}). Turn it into an object with named fields where the data is loaded`,
+          );
+      }
+    };
+    return {
+      class(c) {
+        if (c.isView)
+          check(
+            c.node.name ?? c.node,
+            c.name,
+            c.node.getText() + c.templateText,
+          );
+      },
+      function(f) {
+        if (f.isComponent) check(f.nameNode, f.name, f.node.getText());
+      },
+    };
+  },
+});
+
+const OPENS = /^(open|begin|start|connect|allocate|acquire|lock|save)([A-Z]|$)/;
+const CLOSES =
+  /^(close|end|commit|release|disconnect|restore|unlock|free|finish)([A-Z]|$)/;
+
+export const noExposedSteps = defineRule({
+  id: "abstraction/no-exposed-steps",
+  description:
+    "Callers do not have to run every low-level step of a helper in the right order",
+  severity: "warn",
+  options: { max: 4 },
+  create({ options, project, report }) {
+    const check = (f: Pick<NamedFunction, "name" | "nameNode" | "body">) => {
+      const steps = new Map<string, Set<string>>();
+      walk(f.body, (n) => {
+        if (
+          !ts.isCallExpression(n) ||
+          !ts.isPropertyAccessExpression(n.expression)
+        )
+          return;
+        const receiver = n.expression.expression;
+        const isHelper =
+          ts.isIdentifier(receiver) ||
+          (ts.isPropertyAccessExpression(receiver) &&
+            receiver.expression.kind === ts.SyntaxKind.ThisKeyword);
+        if (isHelper && project.mayBeOwn(receiver))
+          steps.set(
+            receiver.getText(),
+            (steps.get(receiver.getText()) ?? new Set()).add(
+              n.expression.name.text,
+            ),
+          );
+      });
+      for (const [helper, used] of steps) {
+        const names = [...used];
+        if (
+          names.length > options.max &&
+          names.some((n) => OPENS.test(n)) &&
+          names.some((n) => CLOSES.test(n))
+        ) {
+          report(
+            f.nameNode,
+            `${f.name}.${helper}`,
+            `${f.name} has to call ${names.length} steps of ${helper} in the right order (${names.join(", ")}). Give ${helper} one method that does the whole job`,
+          );
+        }
+      }
+    };
+    return { file: (file) => namedFunctions(file).forEach(check) };
   },
 });

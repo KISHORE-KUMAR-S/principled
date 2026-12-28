@@ -1,7 +1,7 @@
-import ts from 'typescript';
-import { hasModifier, isOnThis, walk, writesIn } from '../ast.ts';
-import { ClassModel } from '../class-model.ts';
-import { defineRule } from '../types.ts';
+import ts from "typescript";
+import { hasModifier, isOnThis, walk, writesIn } from "../ast.ts";
+import { ClassModel } from "../class-model.ts";
+import { defineRule } from "../types.ts";
 
 const WRITABLE = /^(new\s+(Behavior|Replay|Async)?Subject\b|signal\s*[<(])/;
 
@@ -195,6 +195,242 @@ export const noLeakedCollection = defineRule({
           `${c.name}.${m.name}`,
           `${c.name}.${m.name} returns the private ${value.name.text} itself, so callers can change it. Return a copy or a readonly type`,
         );
+      }
+    },
+  }),
+});
+
+export const noPrivateAccess = defineRule({
+  id: "encapsulation/no-private-access",
+  description:
+    "Code does not reach another object's private members through ['name'] or `as any`",
+  severity: "warn",
+  options: {},
+  create({ project, report }) {
+    const isPrivate = (type: ts.Type, name: string) =>
+      type
+        .getSymbol()
+        ?.declarations?.some(
+          (d) =>
+            ts.isClassDeclaration(d) &&
+            project.isOwn(d) &&
+            d.members.some(
+              (m) =>
+                m.name?.getText() === name &&
+                (hasModifier(m, ts.SyntaxKind.PrivateKeyword) ||
+                  hasModifier(m, ts.SyntaxKind.ProtectedKeyword)),
+            ),
+        );
+    const reported = new Set<string>();
+    const add = (node: ts.Node, name: string) => {
+      const key = `${node.getSourceFile().fileName}:${name}`;
+      if (!reported.has(key))
+        report(
+          node,
+          name,
+          `This gets around the private ${name}. Add a public method that does what is needed`,
+        );
+      reported.add(key);
+    };
+    return {
+      node(node) {
+        if (
+          ts.isElementAccessExpression(node) &&
+          ts.isStringLiteralLike(node.argumentExpression) &&
+          node.expression.kind !== ts.SyntaxKind.ThisKeyword
+        ) {
+          const name = node.argumentExpression.text;
+          if (isPrivate(project.typeOf(node.expression), name)) add(node, name);
+        }
+        // (ledger as any).entries
+        if (
+          ts.isPropertyAccessExpression(node) &&
+          ts.isParenthesizedExpression(node.expression) &&
+          ts.isAsExpression(node.expression.expression)
+        ) {
+          if (
+            isPrivate(
+              project.typeOf(node.expression.expression.expression),
+              node.name.text,
+            )
+          )
+            add(node, node.name.text);
+        }
+      },
+    };
+  },
+});
+
+const CHANGES_ARRAY = /^(push|pop|shift|unshift|splice|sort|reverse)$/;
+
+export const noChangedInput = defineRule({
+  id: "encapsulation/no-changed-input",
+  description:
+    "A component does not change the objects and arrays its parent gave it",
+  severity: "warn",
+  options: {},
+  create({ report }) {
+    /** Calls back for each change to something for which `inputOf` gives a name. */
+    const check = (
+      root: ts.Node,
+      component: string,
+      inputOf: (e: ts.Expression) => string | undefined,
+    ) => {
+      const reported = new Set<string>();
+      const add = (at: ts.Node, input: string | undefined) => {
+        if (!input || reported.has(input)) return;
+        reported.add(input);
+        report(
+          at,
+          `${component}.${input}`,
+          `${component} changes ${input}, which belongs to its parent. Tell the parent with an event, or work on a copy`,
+        );
+      };
+      walk(root, (n) => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          CHANGES_ARRAY.test(n.expression.name.text)
+        )
+          add(n, inputOf(n.expression.expression));
+      });
+      for (const { target, kind } of writesIn(root))
+        if (kind !== "collection") add(target, inputOf(target.expression));
+    };
+    return {
+      class(c) {
+        if (!c.isView) return;
+        const inputs = new Set(c.inputs.map((i) => i.name.getText()));
+        check(c.node, c.name, (e) =>
+          ts.isPropertyAccessExpression(e) &&
+          isOnThis(e) &&
+          inputs.has(e.name.text)
+            ? e.name.text
+            : undefined,
+        );
+      },
+      function(f) {
+        const props = f.node.parameters[0]?.name;
+        if (!f.isComponent || !props) return;
+        const names = new Set(
+          ts.isObjectBindingPattern(props)
+            ? props.elements
+                .filter((e) => !e.dotDotDotToken)
+                .map((e) => e.name.getText())
+            : [],
+        );
+        // A ref is made to be written to.
+        const isRef = (name: string) => /ref$/i.test(name);
+        check(f.node, f.name, (e) => {
+          if (ts.isIdentifier(e) && names.has(e.text) && !isRef(e.text))
+            return e.text;
+          return ts.isPropertyAccessExpression(e) &&
+            ts.isIdentifier(props) &&
+            e.expression.getText() === props.text &&
+            !isRef(e.name.text)
+            ? e.name.text
+            : undefined;
+        });
+      },
+    };
+  },
+});
+
+export const noGlobalElement = defineRule({
+  id: "encapsulation/no-global-element",
+  description:
+    "A component does not look up its own elements by a page-wide id",
+  severity: "warn",
+  options: {},
+  create({ report }) {
+    const check = (root: ts.Node, name: string) => {
+      let first: ts.Node | undefined;
+      walk(root, (n) => {
+        if (
+          first ||
+          !ts.isCallExpression(n) ||
+          !/^(window\.)?document\.(getElementById|querySelector)$/.test(
+            n.expression.getText(),
+          )
+        )
+          return;
+        const [id] = n.arguments;
+        if (
+          id &&
+          ts.isStringLiteralLike(id) &&
+          (n.expression.getText().endsWith("ById") ||
+            id.text.startsWith("#")) &&
+          !/root|portal/i.test(id.text)
+        )
+          first = n;
+      });
+      if (first)
+        report(
+          first,
+          name,
+          `${name} finds an element by an id that the whole page shares, so two copies of it would clash. Use a template reference or a ref`,
+        );
+    };
+    return {
+      class(c) {
+        if (c.isView) check(c.node, c.name);
+      },
+      function(f) {
+        if (f.isComponent) check(f.node, f.name);
+      },
+    };
+  },
+});
+
+export const noRemoteControl = defineRule({
+  id: "encapsulation/no-remote-control",
+  description:
+    "The rules for changing an object live in that object, not in a service that sets its fields",
+  severity: "warn",
+  options: { max: 1 },
+  create: ({ options, project, report }) => ({
+    class(c) {
+      const changes = new Map<
+        ts.ClassDeclaration,
+        { at: ts.Node; fields: Set<string>; methods: Set<string> }
+      >();
+      for (const m of c.methods) {
+        for (const { target, kind } of writesIn(m.body)) {
+          if (isOnThis(target) || kind === "collection") continue;
+          const owner = project
+            .typeOf(target.expression)
+            .getSymbol()
+            ?.declarations?.find(ts.isClassDeclaration);
+          // Decorated classes are filled in by a framework: entities, DTOs, components.
+          if (
+            !owner ||
+            !project.isOwn(owner) ||
+            owner === c.node ||
+            ts.getDecorators(owner)?.length
+          )
+            continue;
+          if (
+            new ClassModel(owner, project).methods.length ||
+            !owner.members.some(ts.isConstructorDeclaration)
+          )
+            continue;
+          const entry = changes.get(owner) ?? {
+            at: target,
+            fields: new Set(),
+            methods: new Set(),
+          };
+          entry.fields.add(target.name.text);
+          entry.methods.add(m.name);
+          changes.set(owner, entry);
+        }
+      }
+      for (const [owner, { at, fields, methods }] of changes) {
+        if (fields.size > options.max && methods.size > options.max)
+          report(
+            at,
+            `${owner.name?.text}`,
+            `${c.name} sets ${[...fields].join(", ")} of ${owner.name?.text} in ${[...methods].join(" and ")}, so nothing keeps them consistent. Give ${owner.name?.text} methods for these changes`,
+          );
       }
     },
   }),

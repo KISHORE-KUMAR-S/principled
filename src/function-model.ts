@@ -62,24 +62,33 @@ export class FunctionModel {
     return count;
   }
 
-  get propCount() {
+  /** The type of its props, as written. */
+  get propsType() {
+    return this.#propsType;
+  }
+
+  /** The members of its own props type. */
+  get props(): ts.TypeElement[] {
     const type = this.#propsType;
-    if (type) {
-      const literal = [
-        type,
-        ...this.#project.declarationsOf(
-          ts.isTypeReferenceNode(type) ? type : undefined,
-        ),
-      ]
-        .map((d) => (ts.isTypeAliasDeclaration(d) ? d.type : d))
-        .flatMap((d) => (ts.isIntersectionTypeNode(d) ? d.types : [d]))
-        .filter(
-          (d): d is ts.TypeLiteralNode | ts.InterfaceDeclaration =>
-            ts.isTypeLiteralNode(d) ||
-            (ts.isInterfaceDeclaration(d) && this.#project.isOwn(d)),
-        );
-      return literal.reduce((sum, d) => sum + d.members.length, 0);
-    }
+    if (!type) return [];
+    return [
+      type,
+      ...this.#project.declarationsOf(
+        ts.isTypeReferenceNode(type) ? type : undefined,
+      ),
+    ]
+      .map((d) => (ts.isTypeAliasDeclaration(d) ? d.type : d))
+      .flatMap((d) => (ts.isIntersectionTypeNode(d) ? d.types : [d]))
+      .filter(
+        (d): d is ts.TypeLiteralNode | ts.InterfaceDeclaration =>
+          ts.isTypeLiteralNode(d) ||
+          (ts.isInterfaceDeclaration(d) && this.#project.isOwn(d)),
+      )
+      .flatMap((d) => [...d.members]);
+  }
+
+  get propCount() {
+    if (this.#propsType) return this.props.length;
     const first = this.node.parameters[0]?.name;
     return first && ts.isObjectBindingPattern(first)
       ? first.elements.filter((e) => !e.dotDotDotToken).length

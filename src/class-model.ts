@@ -57,6 +57,18 @@ export class ClassModel {
     return this.isInjectable || (!this.isView && SERVICE_NAME.test(this.name));
   }
 
+  /** What the parent template sets: `@Input() x` and `x = input()`. */
+  get inputs(): ts.PropertyDeclaration[] {
+    return this.node.members
+      .filter(ts.isPropertyDeclaration)
+      .filter(
+        (m) =>
+          (ts.getDecorators(m) ?? []).some((d) =>
+            /^@Input\b/.test(d.getText()),
+          ) || /^input\s*[.<(]/.test(m.initializer?.getText() ?? ""),
+      );
+  }
+
   /** Methods, accessors and arrow-function fields, as { name, node, body }. */
   get methods(): Method[] {
     return this.node.members.flatMap((member) => {
@@ -169,11 +181,12 @@ export class ClassModel {
   /** Every identifier in the component's template (inline or templateUrl). */
   get templateWords(): Set<string> {
     return (this.#templateWords ??= new Set(
-      this.#templateText().match(/[A-Za-z_$][\w$]*/g),
+      this.templateText.match(/[A-Za-z_$][\w$]*/g),
     ));
   }
 
-  #templateText(): string {
+  /** The component's template (inline or templateUrl). */
+  get templateText(): string {
     const meta = this.decorators.get("Component")?.arguments[0];
     if (!meta || !ts.isObjectLiteralExpression(meta)) return "";
     const value = (key: string) =>

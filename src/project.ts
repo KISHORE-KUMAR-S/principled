@@ -15,6 +15,9 @@ const SKIPPED_DIRS = new Set([
 ]);
 const SOURCE = /(?<!\.d|\.spec|\.test|\.min|\.config)\.[cm]?[jt]sx?$/;
 
+// A library's file copied into the project follows that library's design.
+const COPIED = /@license[\s\S]*Copyright (Google|Meta|Facebook|Microsoft)/;
+
 /** The files being linted, and the type information behind them. */
 export class Project {
   readonly cwd: string;
@@ -22,6 +25,7 @@ export class Project {
   readonly #options: ts.CompilerOptions;
   readonly #checker: ts.TypeChecker;
   readonly #own: Set<string>;
+  #classes?: ts.ClassDeclaration[];
 
   constructor({
     cwd,
@@ -45,7 +49,9 @@ export class Project {
     this.#checker = program.getTypeChecker();
     this.files = program
       .getSourceFiles()
-      .filter((f) => this.#own.has(f.fileName));
+      .filter(
+        (f) => this.#own.has(f.fileName) && !COPIED.test(f.text.slice(0, 600)),
+      );
   }
 
   relative(file: string) {
@@ -88,6 +94,62 @@ export class Project {
 
   classOf(node: ts.Node | undefined): ts.ClassDeclaration | undefined {
     return this.declarationsOf(node).find(ts.isClassDeclaration);
+  }
+
+  /** The type a name was declared with, before any `if` narrowed it. */
+  declaredTypeOf(node: ts.Node): ts.Type {
+    const symbol = this.#checker.getSymbolAtLocation(
+      ts.isPropertyAccessExpression(node) ? node.name : node,
+    );
+    return symbol?.valueDeclaration
+      ? this.#checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration)
+      : this.typeOf(node);
+  }
+
+  /** False only when a value is known to come from a library, such as a Map. */
+  mayBeOwn(node: ts.Node): boolean {
+    const declarations = this.typeOf(node).getSymbol()?.declarations;
+    return !declarations?.length || declarations.some((d) => this.isOwn(d));
+  }
+
+  /** Every class in the project. */
+  get classes(): ts.ClassDeclaration[] {
+    if (!this.#classes) {
+      this.#classes = [];
+      for (const file of this.files)
+        walk(file, (n) => {
+          if (ts.isClassDeclaration(n)) this.#classes!.push(n);
+        });
+    }
+    return this.#classes;
+  }
+
+  /** The project's own interfaces and classes that a class implements or extends directly. */
+  contractsOf(
+    node: ts.ClassDeclaration,
+  ): (ts.InterfaceDeclaration | ts.ClassDeclaration)[] {
+    return (node.heritageClauses ?? [])
+      .flatMap((h) => [...h.types])
+      .flatMap((t) => this.declarationsOf(t.expression))
+      .filter(
+        (d): d is ts.InterfaceDeclaration | ts.ClassDeclaration =>
+          (ts.isInterfaceDeclaration(d) || ts.isClassDeclaration(d)) &&
+          this.isOwn(d),
+      );
+  }
+
+  /** Other classes with the same contract, which declares `member`. */
+  siblingsOf(node: ts.ClassDeclaration, member: string): ts.ClassDeclaration[] {
+    const contracts = this.contractsOf(node).filter((d) =>
+      d.members.some((m) => m.name?.getText() === member),
+    );
+    return contracts.length
+      ? this.classes.filter(
+          (c) =>
+            c !== node &&
+            this.contractsOf(c).some((d) => contracts.includes(d)),
+        )
+      : [];
   }
 
   /** True for a type you can call methods on, as opposed to plain data. */

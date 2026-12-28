@@ -1,5 +1,11 @@
 import ts from "typescript";
-import { branchesIn, equality, walk } from "../ast.ts";
+import {
+  lineCount,
+  namedFunctions,
+  rootOf,
+  testedValue,
+  walk,
+} from "../ast.ts";
 import type { Project } from "../project.ts";
 import { defineRule } from "../types.ts";
 
@@ -46,7 +52,7 @@ export const noScatteredSwitch = defineRule({
 
 /** A name that says which kind of thing it is, so each value tends to bring its own behaviour. */
 const KIND_NAME =
-  /(type|kind|category|channel|method|format|provider|role|tier|level|plan|shape|strategy)$/i;
+  /(action|command|mode|type|kind|category|channel|method|format|provider|role|tier|level|plan|shape|strategy)$/i;
 
 /** More than handing back a fixed value: such a lookup is fine to extend in place. */
 function doesWork(node: ts.Node) {
@@ -81,6 +87,8 @@ export const noTypeChain = defineRule({
       isSwitch: boolean,
     ) => {
       const name = value.getText();
+      if (/^(req|request|ctx\.req|options|init|config)\.method$/.test(name))
+        return; // HTTP has a fixed set of methods
       if (new RegExp(options.ignore).test(name)) return;
       // Narrowing a union of object types is how TypeScript models alternatives, for example a reducer's action.
       if (
@@ -88,6 +96,7 @@ export const noTypeChain = defineRule({
         project.typeOf(value.expression).isUnion()
       )
         return;
+      if (bodies.every(onlyCreates)) return; // a factory is the one place that has to know every kind
       const isKind =
         KIND_NAME.test(name) &&
         bodies.filter(doesWork).length > options.maxKinds;
@@ -117,32 +126,80 @@ export const noTypeChain = defineRule({
           );
         }
         if (!ts.isBlock(node) && !ts.isSourceFile(node)) return;
-        const chains = new Map<
-          string,
-          { value: ts.Expression; bodies: ts.Node[] }
-        >();
-        for (const { test, body } of branchesIn(node)) {
-          const sides = equality(test);
-          if (
-            !sides ||
-            !(
-              ts.isStringLiteralLike(sides.right) ||
-              isEnumMember(sides.right, project)
-            )
-          )
-            continue;
-          const key = sides.left.getText();
-          chains.set(key, {
-            value: sides.left,
-            bodies: [...(chains.get(key)?.bodies ?? []), body],
-          });
+        for (const { value, bodies, otherwise } of chainsIn(node, project)) {
+          if (bodies.length > 1)
+            check(
+              value,
+              value,
+              otherwise && doesWork(otherwise)
+                ? [...bodies, otherwise]
+                : bodies,
+              false,
+            );
         }
-        for (const { value, bodies } of chains.values())
-          check(value, value, bodies, false);
       },
     };
   },
 });
+
+/** `return new X()` or a throw. */
+function onlyCreates(body: ts.Node): boolean {
+  const statements =
+    ts.isCaseClause(body) || ts.isBlock(body) ? [...body.statements] : [body];
+  return (
+    statements.length === 1 &&
+    (ts.isThrowStatement(statements[0]) ||
+      (ts.isReturnStatement(statements[0]) &&
+        statements[0].expression !== undefined &&
+        ts.isNewExpression(statements[0].expression)))
+  );
+}
+
+interface Chain {
+  value: ts.Expression;
+  bodies: ts.Node[];
+  /** What happens when none of the names match: the last `else`, or the return after the last `if`. */
+  otherwise?: ts.Node;
+}
+
+/** The runs of `if` that test one value against fixed names. */
+function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
+  const chains = new Map<string, Chain>();
+  let last: Chain | undefined;
+  for (const statement of block.statements) {
+    if (!ts.isIfStatement(statement)) {
+      if (last && !last.otherwise && ts.isReturnStatement(statement))
+        last.otherwise = statement;
+      last = undefined;
+      continue;
+    }
+    for (
+      let n: ts.Statement | undefined = statement;
+      n;
+      n = ts.isIfStatement(n) ? n.elseStatement : undefined
+    ) {
+      if (!ts.isIfStatement(n)) {
+        if (last) last.otherwise = n;
+        break;
+      }
+      const tested = testedValue(n.expression);
+      last = undefined;
+      if (
+        !tested ||
+        !(
+          ts.isStringLiteralLike(tested.against) ||
+          isEnumMember(tested.against, project)
+        )
+      )
+        continue;
+      const key = tested.value.getText();
+      last = chains.get(key) ?? { value: tested.value, bodies: [] };
+      last.bodies.push(n.thenStatement);
+      chains.set(key, last);
+    }
+  }
+  return [...chains.values()];
+}
 
 function isEnumMember(node: ts.Expression, project: Project) {
   return (
@@ -150,3 +207,212 @@ function isEnumMember(node: ts.Expression, project: Project) {
     project.declarationsOf(node.name).some(ts.isEnumMember)
   );
 }
+
+export const noRepeatedKindCheck = defineRule({
+  id: "ocp/no-repeated-kind-check",
+  description: "Several functions do not each test the same kind",
+  severity: "warn",
+  options: { max: 1 },
+  create({ options, project, report }) {
+    const places = new Map<
+      string,
+      { at: ts.Node; value: string; functions: Set<string> }
+    >();
+    const add = (value: ts.Expression, functionName: string) => {
+      if (!KIND_NAME.test(value.getText())) return;
+      if (
+        ts.isPropertyAccessExpression(value) &&
+        project.typeOf(value.expression).isUnion()
+      )
+        return;
+      const type = project.declaredTypeOf(value);
+      if (
+        !type.isUnion() ||
+        !type.types.every(
+          (t) =>
+            t.flags &
+            (ts.TypeFlags.StringLiteral |
+              ts.TypeFlags.EnumLiteral |
+              ts.TypeFlags.Undefined),
+        )
+      )
+        return;
+      const key = type.types
+        .map((t) => project.typeName(t))
+        .sort()
+        .join();
+      const entry = places.get(key) ?? {
+        at: value,
+        value: value.getText(),
+        functions: new Set(),
+      };
+      entry.functions.add(functionName);
+      places.set(key, entry);
+    };
+    return {
+      file(file) {
+        for (const f of namedFunctions(file)) {
+          walk(f.body, (n) => {
+            if (ts.isBlock(n))
+              for (const c of chainsIn(n, project))
+                if (c.bodies.length > 1 && !c.bodies.every(onlyCreates))
+                  add(c.value, f.name);
+            if (
+              ts.isSwitchStatement(n) &&
+              n.caseBlock.clauses.length > 2 &&
+              !n.caseBlock.clauses.filter(ts.isCaseClause).every(onlyCreates)
+            )
+              add(n.expression, f.name);
+          });
+        }
+      },
+      finish() {
+        for (const { at, value, functions } of places.values()) {
+          if (functions.size > options.max)
+            report(
+              at,
+              value,
+              `${[...functions].join(" and ")} each test ${value}, so a new kind means editing all of them. Keep what differs in one table or class per kind`,
+            );
+        }
+      },
+    };
+  },
+});
+
+const STATE_FLAG =
+  /(ing|ed|Open|Active|Visible|Valid|Empty|New|Last|First|Mobile|Dark)$/;
+
+export const noModeFlags = defineRule({
+  id: "ocp/no-mode-flags",
+  description:
+    "A component does not take one yes/no input for every place it is used in",
+  severity: "warn",
+  options: { max: 2 },
+  create({ options, report }) {
+    const check = (node: ts.Node, name: string, flags: string[]) => {
+      const groups = new Map<string, string[]>();
+      for (const flag of flags) {
+        const prefix = flag.match(/^(for|as|in|is)[A-Z]/)?.[1];
+        if (prefix && !(prefix === "is" && STATE_FLAG.test(flag)))
+          groups.set(prefix, [...(groups.get(prefix) ?? []), flag]);
+      }
+      for (const group of groups.values()) {
+        if (group.length > options.max)
+          report(
+            node,
+            name,
+            `${name} has a flag for each use (${group.join(", ")}), so a new use means editing it. Let the user of the component pass in what differs`,
+          );
+      }
+    };
+    return {
+      class(c) {
+        if (!c.isView) return;
+        check(
+          c.node.name ?? c.node,
+          c.name,
+          c.inputs
+            .filter(
+              (i) =>
+                /^(true|false)$/.test(i.initializer?.getText() ?? "") ||
+                /boolean/.test(i.getText()),
+            )
+            .map((i) => i.name.getText()),
+        );
+      },
+      function(f) {
+        if (f.isComponent)
+          check(
+            f.nameNode,
+            f.name,
+            f.props
+              .filter(
+                (p) =>
+                  ts.isPropertySignature(p) &&
+                  p.type?.kind === ts.SyntaxKind.BooleanKeyword,
+              )
+              .map((p) => p.name?.getText() ?? ""),
+          );
+      },
+    };
+  },
+});
+
+export const noFilterChain = defineRule({
+  id: "ocp/no-filter-chain",
+  description: "Optional filters are a list of tests, not one `if` each",
+  severity: "warn",
+  options: { max: 3 },
+  create: ({ options, report }) => ({
+    node(node) {
+      if (!ts.isBlock(node)) return;
+      const byRoot = new Map<string, ts.IfStatement[]>();
+      for (const s of node.statements) {
+        // if (criteria.city && job.city !== criteria.city) return false;
+        if (
+          !ts.isIfStatement(s) ||
+          !ts.isBinaryExpression(s.expression) ||
+          s.expression.operatorToken.kind !==
+            ts.SyntaxKind.AmpersandAmpersandToken
+        )
+          continue;
+        const { left } = s.expression;
+        const then = ts.isBlock(s.thenStatement)
+          ? s.thenStatement.statements[0]
+          : s.thenStatement;
+        if (
+          !ts.isPropertyAccessExpression(left) ||
+          !then ||
+          !ts.isReturnStatement(then) ||
+          then.expression?.kind !== ts.SyntaxKind.FalseKeyword
+        )
+          continue;
+        const root = rootOf(left).getText();
+        byRoot.set(root, [...(byRoot.get(root) ?? []), s]);
+      }
+      for (const [root, tests] of byRoot) {
+        if (tests.length > options.max)
+          report(
+            tests[0],
+            `${root} (${tests.length})`,
+            `${tests.length} filters are written out one by one, so a new one means editing this function. Keep a list of tests and check them all`,
+          );
+      }
+    },
+  }),
+});
+
+/** The code with every name, number and text replaced, so copies that differ only in those look the same. */
+const shapeOf = (node: ts.Node) =>
+  node
+    .getText()
+    .replace(/(['"`])(?:(?!\1).)*\1/g, "T")
+    .replace(/\b(?!if|else|return|new|null|undefined)[A-Za-z_$][\w$]*\b/g, "N")
+    .replace(/\b\d+(\.\d+)?\b/g, "0")
+    .replace(/\s+/g, "");
+
+export const noCopiedBranch = defineRule({
+  id: "ocp/no-copied-branch",
+  description: "The same block is not copied for every item",
+  severity: "warn",
+  options: { max: 3, minLines: 4 },
+  create: ({ options, report }) => ({
+    node(node) {
+      if (!ts.isBlock(node)) return;
+      const byShape = new Map<string, ts.Statement[]>();
+      for (const s of node.statements) {
+        if (ts.isIfStatement(s) && lineCount(s) >= options.minLines)
+          byShape.set(shapeOf(s), [...(byShape.get(shapeOf(s)) ?? []), s]);
+      }
+      for (const copies of byShape.values()) {
+        if (copies.length > options.max)
+          report(
+            copies[0],
+            `copied if (${copies.length})`,
+            `${copies.length} blocks here differ only in their names, so a new item means another copy. Loop over a list of the items`,
+          );
+      }
+    },
+  }),
+});

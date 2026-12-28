@@ -1,6 +1,12 @@
 import ts from "typescript";
 import { ClassModel } from "../class-model.ts";
-import { outsideSystems } from "../packages.ts";
+import { isMethodMember, namedFunctions, walk } from "../ast.ts";
+import {
+  isInfrastructure,
+  isTechnology,
+  isVendor,
+  outsideSystems,
+} from "../packages.ts";
 import type { Project } from "../project.ts";
 import { defineRule } from "../types.ts";
 
@@ -28,47 +34,78 @@ export const noNewService = defineRule({
   description: "A class is given its services, it does not create them",
   severity: "error",
   options: { allowIn: "(Factory|Container|Module)$" },
-  create: ({ options, project, report }) => ({
-    node(node) {
-      if (!ts.isNewExpression(node)) return;
-      const declaration = project.classOf(node.expression);
-      if (!declaration) return;
-      const target = new ClassModel(declaration, project);
+  create({ options, project, report }) {
+    /** The file it comes from isn't part of the check, so its name and folder have to tell. */
+    const checkUnresolved = (node: ts.NewExpression) => {
       const owner = ts.findAncestor(node, ts.isClassDeclaration);
-      // A factory next to the class it makes is the right place for `new`.
+      const name = node.expression.getText();
+      const from = ts.isIdentifier(node.expression)
+        ? project.packageOf(node.expression)
+        : undefined;
+      if (!owner || !from || !/^(\.|@\/|~\/)/.test(from) || isHandedOut(node))
+        return;
       if (
-        declaration.getSourceFile() === node.getSourceFile() &&
-        (!owner || isHandedOut(node))
+        new RegExp(options.allowIn).test(owner.name?.text ?? "") ||
+        isTechnology(owner.name?.text ?? "")
       )
         return;
-      // Without a framework, code outside classes is where the app gets wired together.
       if (
-        !target.isInjectable &&
-        !(
-          owner &&
-          (target.isService ||
-            COLLABORATOR.test(target.name) ||
-            outsideSystems(declaration, project).size > 0)
-        )
+        isTechnology(name) ||
+        COLLABORATOR.test(name) ||
+        isInfrastructure(from)
       )
-        return;
-      if (owner && new RegExp(options.allowIn).test(owner.name?.text ?? ""))
-        return;
-      if (
-        ts.findAncestor(
+        report(
           node,
-          (n) =>
-            ts.isPropertyAssignment(n) && n.name.getText() === "useFactory",
+          name,
+          `${name} is a service. Pass it in instead of creating it with new`,
+        );
+    };
+    return {
+      node(node) {
+        if (!ts.isNewExpression(node)) return;
+        const declaration = project.classOf(node.expression);
+        if (!declaration) {
+          checkUnresolved(node);
+          return;
+        }
+        const target = new ClassModel(declaration, project);
+        const owner = ts.findAncestor(node, ts.isClassDeclaration);
+        // A factory next to the class it makes is the right place for `new`.
+        if (
+          declaration.getSourceFile() === node.getSourceFile() &&
+          (!owner || isHandedOut(node))
         )
-      )
-        return;
-      report(
-        node,
-        target.name,
-        `${target.name} is a service. Pass it in instead of creating it with new`,
-      );
-    },
-  }),
+          return;
+        // Without a framework, code outside classes is where the app gets wired together.
+        if (
+          !target.isInjectable &&
+          !(
+            owner &&
+            (target.isService ||
+              COLLABORATOR.test(target.name) ||
+              isTechnology(target.name) ||
+              outsideSystems(declaration, project).size > 0)
+          )
+        )
+          return;
+        if (owner && new RegExp(options.allowIn).test(owner.name?.text ?? ""))
+          return;
+        if (
+          ts.findAncestor(
+            node,
+            (n) =>
+              ts.isPropertyAssignment(n) && n.name.getText() === "useFactory",
+          )
+        )
+          return;
+        report(
+          node,
+          target.name,
+          `${target.name} is a service. Pass it in instead of creating it with new`,
+        );
+      },
+    };
+  },
 });
 
 const inside = (file: string, folder: string) =>
@@ -134,5 +171,142 @@ export const isolatedFolders = defineRule<{ folders: string[] }>({
           );
       }
     }),
+  }),
+});
+
+/** Files whose job is to connect the parts, or to talk to the outside world themselves. */
+const isWiring = (file: string) =>
+  isInfrastructure(file) ||
+  /(^|\/)(main|index|app|server|container|composition[\w-]*|bootstrap|config)\.[jt]sx?$|(module|factory|router|routes|repository|gateway|adapter|client|provider)\.[jt]sx?$/i.test(
+    file,
+  );
+
+export const noConcreteDependency = defineRule({
+  id: "dip/no-concrete-dependency",
+  description:
+    "Code asks for a role (Mailer), not for one technology behind it (SmtpMailer)",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    file(file) {
+      if (isWiring(project.relative(file.fileName))) return;
+      walk(file, (n) => {
+        if (
+          !ts.isParameter(n) ||
+          !n.type ||
+          !ts.isTypeReferenceNode(n.type) ||
+          !ts.isIdentifier(n.type.typeName)
+        )
+          return;
+        const name = n.type.typeName.text;
+        const owner =
+          ts.findAncestor(n, ts.isClassDeclaration)?.name?.text ?? "";
+        const from = project.packageOf(n.type.typeName);
+        if (
+          !from ||
+          !/^(\.|@\/|~\/)/.test(from) ||
+          !isTechnology(name) ||
+          isTechnology(owner)
+        )
+          return;
+        const [declaration] = project.declarationsOf(n.type);
+        if (
+          declaration &&
+          !ts.isClassDeclaration(declaration) &&
+          !ts.isImportSpecifier(declaration)
+        )
+          return;
+        report(
+          n,
+          name,
+          `This asks for ${name}, so it only works with that one technology. Ask for an interface that ${name} implements`,
+        );
+      });
+    },
+  }),
+});
+
+export const noInfrastructureImport = defineRule({
+  id: "dip/no-infrastructure-import",
+  description:
+    "Business code is given its outside systems, it does not import a ready-made one",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    file(file) {
+      const name = project.relative(file.fileName);
+      if (
+        isWiring(name) ||
+        /\.[jt]sx$/.test(name) ||
+        /(^|\/)use[A-Z]/.test(name)
+      )
+        return;
+      const reported = new Set<string>();
+      for (const f of namedFunctions(file)) {
+        walk(f.body, (n) => {
+          if (
+            !ts.isCallExpression(n) ||
+            !ts.isPropertyAccessExpression(n.expression) ||
+            !ts.isIdentifier(n.expression.expression)
+          )
+            return;
+          const target = n.expression.expression;
+          const from = project.packageOf(target);
+          if (
+            !from ||
+            !/^(\.|@\/|~\/)/.test(from) ||
+            !isInfrastructure(from) ||
+            reported.has(target.text)
+          )
+            return;
+          reported.add(target.text);
+          report(
+            n,
+            target.text,
+            `${f.name} uses ${target.text} from ${from} directly, so it can't run without it. Pass it in as a parameter`,
+          );
+        });
+      }
+    },
+  }),
+});
+
+export const noVendorContract = defineRule({
+  id: "dip/no-vendor-contract",
+  description: "The project's own contracts do not mention a vendor's types",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    node(node) {
+      const isAbstract =
+        ts.isClassDeclaration(node) &&
+        node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword);
+      if (!ts.isInterfaceDeclaration(node) && !isAbstract) return;
+      const { name, members } = node as
+        ts.InterfaceDeclaration | ts.ClassDeclaration;
+      const vendor = new Set<string>();
+      for (const m of members) {
+        if (
+          ts.isClassElement(m)
+            ? !(ts.isMethodDeclaration(m) && !m.body)
+            : !isMethodMember(m)
+        )
+          continue;
+        walk(m, (n) => {
+          if (
+            ts.isTypeReferenceNode(n) &&
+            ts.isIdentifier(n.typeName) &&
+            isVendor(project.packageOf(n.typeName) ?? "")
+          )
+            vendor.add(n.typeName.text);
+        });
+      }
+      if (vendor.size)
+        report(
+          name ?? node,
+          name?.text ?? "",
+          `${name?.text} uses ${[...vendor].join(" and ")} from a vendor's package, so everyone who uses it depends on that vendor. Describe the data in your own types`,
+        );
+    },
   }),
 });

@@ -146,3 +146,91 @@ export function writesIn(node: ts.Node): Write[] {
 
 export const isOnThis = (target: ts.PropertyAccessExpression) =>
   target.expression.kind === ts.SyntaxKind.ThisKeyword;
+
+/** The `a` in `a.b[0].c`. */
+export function rootOf(node: ts.Expression): ts.Expression {
+  let n = node;
+  while (
+    ts.isPropertyAccessExpression(n) ||
+    ts.isElementAccessExpression(n) ||
+    ts.isNonNullExpression(n) ||
+    ts.isParenthesizedExpression(n)
+  )
+    n = n.expression;
+  return n;
+}
+
+/** The value tested against fixed names in `x === 'a'`, `x === 'a' || x === 'b'`, `x === 'a' && …` or `x.startsWith('a')`. */
+export function testedValue(
+  test: ts.Expression,
+): { value: ts.Expression; against: ts.Expression } | undefined {
+  if (ts.isParenthesizedExpression(test)) return testedValue(test.expression);
+  if (
+    ts.isBinaryExpression(test) &&
+    [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(
+      test.operatorToken.kind,
+    )
+  )
+    return testedValue(test.left);
+  if (
+    ts.isCallExpression(test) &&
+    ts.isPropertyAccessExpression(test.expression) &&
+    test.expression.name.text === "startsWith" &&
+    test.arguments[0]
+  ) {
+    return { value: test.expression.expression, against: test.arguments[0] };
+  }
+  const sides = equality(test);
+  return sides && { value: sides.left, against: sides.right };
+}
+
+export interface NamedFunction {
+  name: string;
+  nameNode: ts.Node;
+  parameters: readonly ts.ParameterDeclaration[];
+  body: ts.ConciseBody;
+  /** Set when it is a method or an arrow-function field. */
+  owner?: ts.ClassDeclaration;
+}
+
+/** Functions, methods and arrow functions with a name. Those inside another one belong to it. */
+export function namedFunctions(file: ts.SourceFile): NamedFunction[] {
+  const found: NamedFunction[] = [];
+  const visit = (n: ts.Node) => {
+    const value =
+      (ts.isVariableDeclaration(n) || ts.isPropertyDeclaration(n)) &&
+      n.initializer
+        ? n.initializer
+        : n;
+    const isFunction =
+      ts.isFunctionDeclaration(value) ||
+      ts.isMethodDeclaration(value) ||
+      ts.isAccessor(value) ||
+      (value !== n &&
+        (ts.isArrowFunction(value) || ts.isFunctionExpression(value)));
+    if (isFunction && value.body) {
+      const nameNode = (n as ts.NamedDeclaration).name ?? n;
+      const owner =
+        n.parent && ts.isClassDeclaration(n.parent) ? n.parent : undefined;
+      found.push({
+        name: nameNode === n ? "default" : nameNode.getText(),
+        nameNode,
+        parameters: value.parameters,
+        body: value.body,
+        owner,
+      });
+      return;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  return found;
+}
+
+export function some(node: ts.Node, test: (node: ts.Node) => boolean): boolean {
+  let found = false;
+  walk(node, (n) => {
+    if (!found && test(n)) found = true;
+  });
+  return found;
+}

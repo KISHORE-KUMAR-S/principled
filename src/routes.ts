@@ -1,6 +1,6 @@
-import ts from 'typescript';
-import { walk } from './ast.ts';
-import type { Project } from './project.ts';
+import ts from "typescript";
+import { walk } from "./ast.ts";
+import type { Project } from "./project.ts";
 
 /** A file that handles HTTP requests: Next.js, Express, Fastify, Koa or NestJS. */
 export function isRoute(file: ts.SourceFile, project: Project) {

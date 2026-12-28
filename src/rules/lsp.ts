@@ -4,10 +4,12 @@ import {
   doesNothing,
   isOnThis,
   onlyThrows,
+  rootOf,
+  some,
   walk,
   writesIn,
 } from "../ast.ts";
-import type { ClassModel, Method } from "../class-model.ts";
+import { ClassModel, type Method } from "../class-model.ts";
 import { defineRule } from "../types.ts";
 
 const inherited = (c: ClassModel, name: string) =>
@@ -179,4 +181,186 @@ export const noSurprisingOverride = defineRule({
       },
     };
   },
+});
+
+const parametersOf = (m: Method) =>
+  ts.isMethodDeclaration(m.node)
+    ? m.node.parameters.map((p) => p.name.getText())
+    : [];
+
+/** Whether a method changes something it was given, also through `const { items } = given`. */
+function changesArgument(m: Method): string | undefined {
+  const given = new Map(parametersOf(m).map((p) => [p, p]));
+  walk(m.body, (n) => {
+    if (!ts.isVariableDeclaration(n) || !n.initializer) return;
+    const from = rootOf(n.initializer);
+    const source = ts.isIdentifier(from) && given.get(from.text);
+    if (!source) return;
+    if (ts.isIdentifier(n.name)) given.set(n.name.text, source);
+    if (ts.isObjectBindingPattern(n.name))
+      for (const e of n.name.elements) given.set(e.name.getText(), source);
+  });
+  let changed: string | undefined;
+  const check = (target: ts.Expression) => {
+    const root = rootOf(target);
+    if (root !== target && ts.isIdentifier(root))
+      changed ??= given.get(root.text);
+  };
+  for (const { target } of writesIn(m.body)) check(target);
+  walk(m.body, (n) => {
+    if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      n.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      ts.isElementAccessExpression(n.left)
+    )
+      check(n.left);
+  });
+  return changed;
+}
+
+export const noChangedArgument = defineRule({
+  id: "lsp/no-changed-argument",
+  description:
+    "One implementation does not change its argument when the others leave it alone",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    class(c) {
+      for (const m of c.methods) {
+        const changed = changesArgument(m);
+        if (!changed) continue;
+        const others = project
+          .siblingsOf(c.node, m.name)
+          .map((s) => new ClassModel(s, project).method(m.name))
+          .filter((o) => o !== undefined);
+        if (others.length && !others.some(changesArgument))
+          report(
+            m.node.name,
+            `${c.name}.${m.name}`,
+            `${c.name}.${m.name} changes ${changed}, which the other implementations leave alone. Return a new value instead`,
+          );
+      }
+    },
+  }),
+});
+
+export const noNarrowedArgument = defineRule({
+  id: "lsp/no-narrowed-argument",
+  description:
+    "An implementation accepts everything its contract promises to accept",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    class(c) {
+      for (const m of c.methods) {
+        if (
+          !project
+            .contractsOf(c.node)
+            .some((d) => d.members.some((x) => x.name?.getText() === m.name))
+        )
+          continue;
+        const given = new Set(parametersOf(m));
+        const isGiven = (n: ts.Node) => given.has(n.getText());
+        const casts = some(
+          m.body,
+          (n) =>
+            ts.isAsExpression(n) &&
+            isGiven(n.expression) &&
+            ts.isTypeReferenceNode(n.type) &&
+            n.type.getText() !== "const",
+        );
+        const refusesIn = (x: Method) => {
+          const names = new Set(parametersOf(x));
+          return some(
+            x.body,
+            (n) =>
+              ts.isIfStatement(n) &&
+              some(
+                n.expression,
+                (e) => ts.isIdentifier(e) && names.has(e.text),
+              ) &&
+              some(n.thenStatement, ts.isThrowStatement),
+          );
+        };
+        const others = project
+          .siblingsOf(c.node, m.name)
+          .map((s) => new ClassModel(s, project).method(m.name))
+          .filter((o) => o !== undefined);
+        const refuses =
+          others.length > 0 && refusesIn(m) && !others.some(refusesIn);
+        if (casts || refuses)
+          report(
+            m.node.name,
+            `${c.name}.${m.name}`,
+            `${c.name}.${m.name} ${casts ? "only works for one kind of argument" : "refuses arguments that the other implementations accept"}, so it can't be used wherever its contract is. Make the contract say what is allowed`,
+          );
+      }
+    },
+  }),
+});
+
+const NATIVE_PROPS = new Set([
+  "disabled",
+  "onClick",
+  "onChange",
+  "onBlur",
+  "value",
+  "checked",
+  "type",
+  "href",
+  "name",
+  "required",
+  "readOnly",
+]);
+
+export const noDroppedProp = defineRule({
+  id: "lsp/no-dropped-prop",
+  description:
+    "A component that stands in for an HTML element passes on the props it takes out",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    function(f) {
+      const type = f.propsType;
+      const [props] = f.node.parameters;
+      if (
+        !f.isComponent ||
+        !type ||
+        !props ||
+        !ts.isObjectBindingPattern(props.name)
+      )
+        return;
+      const text = [
+        type,
+        ...project.declarationsOf(
+          ts.isTypeReferenceNode(type) ? type : undefined,
+        ),
+      ]
+        .map((d) => d.getText())
+        .join();
+      if (
+        !/HTMLAttributes|ComponentProps/.test(text) ||
+        !props.name.elements.some((e) => e.dotDotDotToken)
+      )
+        return;
+      const own = new Set(f.props.map((p) => p.name?.getText()));
+      for (const e of props.name.elements) {
+        const name = (e.propertyName ?? e.name).getText();
+        if (e.dotDotDotToken || !NATIVE_PROPS.has(name) || own.has(name))
+          continue;
+        if (
+          !some(
+            f.node,
+            (n) => ts.isJsxAttribute(n) && n.name.getText() === name,
+          )
+        )
+          report(
+            e,
+            `${f.name}.${name}`,
+            `${f.name} accepts ${name} but never gives it to the element, so it doesn't behave like the element it replaces. Pass it on`,
+          );
+      }
+    },
+  }),
 });

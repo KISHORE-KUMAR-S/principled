@@ -39,3 +39,25 @@ export function outsideSystems(node: ts.Node, project: Project): Set<string> {
   visit(node);
   return kinds;
 }
+
+/** Named after the technology behind it, such as SmtpMailer or PostgresOrderRepository. */
+const TECHNOLOGY =
+  /^(MySql|MySQL|Postgres|Pg|Sqlite|SQLite|Mongo|Redis|Dynamo|S3|Aws|Azure|Gcs|Gcp|Firebase|Firestore|Smtp|SendGrid|Sendgrid|Mailgun|Twilio|Stripe|Paypal|PayPal|Kafka|Rabbit|Sqs|Sns|CloudFront|Cloudinary|Elastic|Algolia|Slack|Winston|Axios)[A-Za-z]*[a-z]/;
+const TECHNOLOGY_AND_ROLE =
+  /^(File|FileSystem|Fs|Local|LocalStorage|Http|Rest|Grpc|Sql|Json|Csv|Console|Disk)[A-Z]\w*(Repository|Store|Storage|Client|Gateway|Logger|Mailer|Sender|Notifier|Cache|Queue|Archive|Writer)$/;
+
+export const isTechnology = (className: string) =>
+  TECHNOLOGY.test(className) || TECHNOLOGY_AND_ROLE.test(className);
+
+/** A folder for code that talks to the outside world. */
+export const isInfrastructure = (path: string) =>
+  /(^|\/)(infrastructure|infra|persistence|adapters?|external|integrations?|vendors?|drivers)\//.test(
+    path,
+  );
+
+/** Packages whose types shouldn't shape the project's own contracts. */
+export const isVendor = (specifier: string) =>
+  kindOf(specifier) !== undefined ||
+  /^(twilio|stripe|firebase(-admin)?|aws-sdk|@aws-sdk|@google-cloud|@azure|@elastic|kafkajs|amqplib|bullmq|algoliasearch|@octokit)(\/|$)/.test(
+    specifier,
+  );

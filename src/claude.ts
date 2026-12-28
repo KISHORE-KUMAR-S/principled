@@ -94,13 +94,13 @@ export const askClaude =
     };
   };
 
-/** Has Claude review every file of the project. Costs one request per file. */
+/** Has Claude review every file of the project, or only `files`. Costs one request per file. */
 export async function reviewWithClaude(
   project: Project,
   ask: Ask,
-  parallel = 6,
+  { parallel = 6, files = project.files } = {},
 ): Promise<{ problems: Problem[]; usd: number }> {
-  const queue = [...project.files];
+  const queue = [...files];
   const problems: Problem[] = [];
   let usd = 0;
   const work = async () => {

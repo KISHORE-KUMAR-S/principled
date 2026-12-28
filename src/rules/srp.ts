@@ -1,7 +1,8 @@
 import ts from "typescript";
-import { HOOKS, lineCount, walk } from "../ast.ts";
+import { HOOKS, lineCount, namedFunctions, rootOf, walk } from "../ast.ts";
 import { ClassModel } from "../class-model.ts";
 import { outsideSystems } from "../packages.ts";
+import { isRoute } from "../routes.ts";
 import type { Project } from "../project.ts";
 import { defineRule } from "../types.ts";
 
@@ -142,6 +143,29 @@ export const cohesion = defineRule({
       for (const u of users) if (u.uses.size) join([u.name, ...u.uses], u.name);
       if (c.templateWords.size) join([...c.templateWords]);
       const separate = groups.filter((g) => g.methods.length > 1);
+      // One group plus several lone methods, each with state of its own, is just as separate.
+      const state = new Set(
+        c.node.members
+          .filter((m) => ts.isPropertyDeclaration(m) && m.initializer)
+          .map((m) => m.name!.getText()),
+      );
+      const ownsState = groups.filter((g) =>
+        [...g.names].some((n) => state.has(n)),
+      ).length;
+      const isScattered =
+        !c.isView &&
+        !/(Store|State|Facade|Api|Config|Settings)$/.test(c.name) &&
+        separate.length === 1 &&
+        groups.length > 2 &&
+        ownsState > 1;
+      if (isScattered) {
+        report(
+          c.node.name ?? c.node,
+          c.name,
+          `${c.name} has ${groups.length} sets of methods that share nothing: ${groups.map((g) => g.methods[0]).join(", ")}. Give each its own class`,
+        );
+        return;
+      }
       if (separate.length < 2) return;
       const list = separate
         .map(
@@ -191,6 +215,8 @@ const JOBS: [string, RegExp][] = [
   ["calculation", /^(calculate|calc|compute)([A-Z]|$)/],
 ];
 
+const MARKUP = "HTML";
+
 /** The kinds of work done in the code itself, as opposed to handed to another object. */
 function jobsIn(node: ts.Node, project: Project): Set<string> {
   const jobs = new Set<string>();
@@ -206,6 +232,7 @@ function jobsIn(node: ts.Node, project: Project): Set<string> {
   let checks = 0;
   let multiplies = false;
   let sums = false;
+  let rounds = false;
   walk(node, (n) => {
     if (ts.isIfStatement(n)) {
       const then = ts.isBlock(n.thenStatement)
@@ -226,6 +253,8 @@ function jobsIn(node: ts.Node, project: Project): Set<string> {
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
       const [first] = n.arguments;
       if (n.expression.name.text === "reduce") sums = true;
+      if (n.expression.expression.getText() === "Math") rounds = true;
+      if (n.expression.name.text === "exec" && checks) jobs.add("parsing");
       if (
         n.expression.name.text === "split" &&
         first &&
@@ -238,7 +267,7 @@ function jobsIn(node: ts.Node, project: Project): Set<string> {
       (ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) &&
       /<(\w+)[^<>]*>[\s\S]*<\/|<(h\d|p|ul|table|tr|div|html)>/.test(n.getText())
     )
-      jobs.add("presentation");
+      jobs.add(MARKUP);
     if (
       ts.isIdentifier(n) &&
       /^((node:)?crypto|bcrypt(js)?|jsonwebtoken|argon2)$/.test(
@@ -248,7 +277,7 @@ function jobsIn(node: ts.Node, project: Project): Set<string> {
       jobs.add("security");
   });
   if (checks >= 2) jobs.add("validation");
-  if (multiplies && sums) jobs.add("calculation");
+  if (multiplies && (sums || rounds)) jobs.add("calculation");
   return jobs;
 }
 
@@ -260,7 +289,14 @@ export const mixedJobs = defineRule({
   options: { max: 2 },
   create({ options, project, report }) {
     const check = (node: ts.Node, name: string, jobs: Set<string>) => {
-      if (jobs.size > options.max)
+      // Building a page is never part of another job, so with one it is already two. An e-mail is a page that is sent.
+      const others = [...jobs].filter(
+        (j) => !["presentation", "notification", "security"].includes(j),
+      );
+      if (
+        jobs.size > options.max ||
+        (jobs.has(MARKUP) && others.some((j) => j !== MARKUP))
+      )
         report(
           node,
           name,
@@ -281,4 +317,86 @@ export const mixedJobs = defineRule({
       },
     };
   },
+});
+
+const ANSWERS =
+  /^(calculate|calc|compute|format|parse|validate|is|has|can|count|total|sum|estimate|convert)([A-Z]|$)/;
+const EFFECTS =
+  /^(send|save|insert|update|delete|remove|publish|append|notify|email|persist|charge|dispatch|enqueue)([A-Z]|$)/;
+
+export const noHiddenEffect = defineRule({
+  id: "srp/no-hidden-effect",
+  description:
+    "A function named after an answer (calculate…, is…, format…) does not also save or send",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    file(file) {
+      for (const f of namedFunctions(file)) {
+        if (!ANSWERS.test(f.name)) continue;
+        const given = new Set(f.parameters.map((p) => p.name.getText()));
+        let effect: string | undefined;
+        walk(f.body, (n) => {
+          if (
+            effect ||
+            !ts.isCallExpression(n) ||
+            !ts.isPropertyAccessExpression(n.expression) ||
+            !EFFECTS.test(n.expression.name.text)
+          )
+            return;
+          const receiver = n.expression.expression;
+          const root = rootOf(receiver);
+          const isGiven =
+            (ts.isIdentifier(receiver) && given.has(receiver.text)) ||
+            (root !== receiver && root.kind === ts.SyntaxKind.ThisKeyword);
+          if (isGiven && project.mayBeOwn(receiver))
+            effect = n.expression.getText();
+        });
+        if (effect)
+          report(
+            f.nameNode,
+            f.name,
+            `${f.name} sounds like it only works something out, but it also calls ${effect}. Do that in the caller`,
+          );
+      }
+    },
+  }),
+});
+
+export const noQueryInRoute = defineRule({
+  id: "srp/no-query-in-route",
+  description: "An HTTP route does not also write the SQL and apply the rules",
+  severity: "warn",
+  options: {},
+  create: ({ project, report }) => ({
+    file(file) {
+      if (!isRoute(file, project)) return;
+      let first: ts.Node | undefined;
+      walk(file, (n) => {
+        if (
+          first ||
+          !ts.isCallExpression(n) ||
+          !ts.isPropertyAccessExpression(n.expression)
+        )
+          return;
+        const isQuery =
+          /^(query|execute|run|all|raw|\$queryRaw(Unsafe)?)$/.test(
+            n.expression.name.text,
+          );
+        if (
+          isQuery &&
+          /^[`'"]\s*(select|insert|update|delete|with)\s/i.test(
+            n.arguments[0]?.getText() ?? "",
+          )
+        )
+          first = n;
+      });
+      if (first)
+        report(
+          first,
+          project.relative(file.fileName),
+          "This route handles the request and also queries the database. Move the query and the rules around it into a service",
+        );
+    },
+  }),
 });

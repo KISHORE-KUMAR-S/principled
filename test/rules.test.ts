@@ -11,6 +11,554 @@ const lines = (n: number) => "x();\n".repeat(n);
 type Case = [label: string, files: Files, options?: object];
 
 const cases: Record<string, { bad: Case[]; good: Case[] }> = {
+  "srp/no-hidden-effect": {
+    bad: [
+      [
+        "calculates and mails",
+        file(
+          'interface Mailer { send(t: string): void } export function calculateFee(a: number, mailer: Mailer) { mailer.send("x"); return a * 2; }',
+        ),
+      ],
+    ],
+    good: [
+      [
+        "only calculates",
+        file("export function calculateFee(a: number) { return a * 2; }"),
+      ],
+      [
+        "fills its own list",
+        file(
+          "export function parseAll(a: string[]) { const out = new Set<string>(); for (const x of a) out.add(x); return out; }",
+        ),
+      ],
+      [
+        "says that it sends",
+        file(
+          'interface Mailer { send(t: string): void } export function sendFee(mailer: Mailer) { mailer.send("x"); }',
+        ),
+      ],
+    ],
+  },
+  "srp/no-query-in-route": {
+    bad: [
+      [
+        "SQL in the handler",
+        file(
+          "app.get('/users', async (req, res) => { res.json(await db.query('SELECT * FROM users')); });",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "through a service",
+        file(
+          "app.get('/users', async (req, res) => { res.json(await users.all()); });",
+        ),
+      ],
+      [
+        "SQL in a repository",
+        file(
+          "export class Users { all() { return this.db.query('SELECT * FROM users'); } }",
+        ),
+      ],
+    ],
+  },
+  "ocp/no-repeated-kind-check": {
+    bad: [
+      [
+        "two functions test the same kind",
+        file(
+          "type Kind = 'a' | 'b' | 'c'; function f(kind: Kind) { if (kind === 'a') return 1; if (kind === 'b') return 2; return 3; } function g(kind: Kind) { if (kind === 'a') return 4; if (kind === 'b') return 5; return 6; }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "one place",
+        file(
+          "type Kind = 'a' | 'b' | 'c'; function f(kind: Kind) { if (kind === 'a') return 1; if (kind === 'b') return 2; return 3; }",
+        ),
+      ],
+      [
+        "factories",
+        file(
+          "type Kind = 'a' | 'b'; class A {} class B {} function f(kind: Kind) { if (kind === 'a') return new A(); if (kind === 'b') return new B(); } function g(kind: Kind) { if (kind === 'a') return new A(); if (kind === 'b') return new B(); }",
+        ),
+      ],
+    ],
+  },
+  "ocp/no-mode-flags": {
+    bad: [
+      [
+        "Angular inputs",
+        file(
+          `declare const Input: any; ${angular}@Component({}) class List { @Input() forPicking = false; @Input() forReturns = false; @Input() forCounting = false; }`,
+        ),
+      ],
+      [
+        "React props",
+        file(
+          "interface P { asCard: boolean; asRow: boolean; asTile: boolean } export function Item(p: P) { return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "states are not modes",
+        file(
+          "interface P { isOpen: boolean; isLoading: boolean; isDisabled: boolean } export function Item(p: P) { return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+  },
+  "ocp/no-filter-chain": {
+    bad: [
+      [
+        "one if per filter",
+        file(
+          "function f(j, c) { if (c.a && j.a !== c.a) return false; if (c.b && j.b !== c.b) return false; if (c.c && j.c !== c.c) return false; if (c.d && j.d !== c.d) return false; return true; }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "three",
+        file(
+          "function f(j, c) { if (c.a && j.a !== c.a) return false; if (c.b && j.b !== c.b) return false; if (c.c && j.c !== c.c) return false; return true; }",
+        ),
+      ],
+    ],
+  },
+  "ocp/no-copied-branch": {
+    bad: [
+      [
+        "same block four times",
+        file(
+          `function f(o) { ${["a", "b", "c", "d"].map((n) => `if (o.${n}) {\n  x(${n});\n  y('${n}');\n}`).join("\n")} }`,
+        ),
+      ],
+    ],
+    good: [
+      [
+        "different blocks",
+        file(
+          `function f(o) { ${["a", "b + 1", "c()", "-d"].map((n) => `if (o) {\n  x(${n});\n  y();\n}`).join("\n")} }`,
+        ),
+      ],
+    ],
+  },
+  "lsp/no-changed-argument": {
+    bad: [
+      [
+        "one of two changes it",
+        file(
+          "interface F { run(a: { n: number[] }): unknown } class A implements F { run(a: { n: number[] }) { return [...a.n]; } } class B implements F { run(a: { n: number[] }) { const { n } = a; n[0] = 1; return a; } }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "both fill it",
+        file(
+          "interface F { run(a: { n: number }): void } class A implements F { run(a: { n: number }) { a.n = 1; } } class B implements F { run(a: { n: number }) { a.n = 2; } }",
+        ),
+      ],
+    ],
+  },
+  "lsp/no-narrowed-argument": {
+    bad: [
+      [
+        "casts it",
+        file(
+          "interface Shape {} interface Circle extends Shape { r: number } interface D { draw(s: Shape): void } class C implements D { draw(s: Shape) { x((s as Circle).r); } }",
+        ),
+      ],
+      [
+        "refuses what others accept",
+        file(
+          "interface S { send(t: string): void } class A implements S { send(t: string) { x(t); } } class B implements S { send(t: string) { if (t.length > 9) throw new Error(); x(t); } }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "all have the same limit",
+        file(
+          "interface S { send(t: string): void } class A implements S { send(t: string) { if (!t) throw new Error(); } } class B implements S { send(t: string) { if (!t) throw new Error(); } }",
+        ),
+      ],
+    ],
+  },
+  "lsp/no-dropped-prop": {
+    bad: [
+      [
+        "disabled is lost",
+        file(
+          'import type { ButtonHTMLAttributes } from "react"; export function Btn({ disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) { return <button {...rest} className={disabled ? "a" : "b"} />; }',
+          "src/a.tsx",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "passed on",
+        file(
+          'import type { ButtonHTMLAttributes } from "react"; export function Btn({ disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) { return <button {...rest} disabled={disabled} />; }',
+          "src/a.tsx",
+        ),
+      ],
+    ],
+  },
+  "isp/no-wide-dependency": {
+    bad: [
+      [
+        "one of seven",
+        file(
+          "interface Api { a(): void; b(): void; c(): void; d(): void; e(): void; f(): void; g(): void } export function run(api: Api) { api.a(); }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "a small interface",
+        file(
+          "interface Api { a(): void; b(): void } export function run(api: Api) { api.a(); }",
+        ),
+      ],
+      [
+        "passed on whole",
+        file(
+          "interface Api { a(): void; b(): void; c(): void; d(): void; e(): void; f(): void; g(): void } export function run(api: Api) { api.a(); other(api); }",
+        ),
+      ],
+    ],
+  },
+  "isp/no-filler-object": {
+    bad: [
+      [
+        "made up for a component",
+        file(
+          "export function Page({ city }) { const b = { id: '', name: '', mail: '', card: null, city }; return <Card item={b} />; }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "blank form",
+        file(
+          "export function Page() { const b = { id: '', name: '', mail: '', card: null }; return <Form item={b} />; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "new record",
+        file(
+          "export function create(city) { return { id: '', name: '', mail: '', card: null, city }; }",
+        ),
+      ],
+    ],
+  },
+  "dip/no-concrete-dependency": {
+    bad: [
+      [
+        "asks for SMTP",
+        {
+          "src/smtp.ts": "export class SmtpMailer { send() {} }",
+          "src/a.ts":
+            "import { SmtpMailer } from './smtp'; export function remind(m: SmtpMailer) { m.send(); }",
+        },
+      ],
+    ],
+    good: [
+      [
+        "asks for a mailer",
+        {
+          "src/mailer.ts": "export interface Mailer { send(): void }",
+          "src/a.ts":
+            "import type { Mailer } from './mailer'; export function remind(m: Mailer) { m.send(); }",
+        },
+      ],
+      [
+        "wiring",
+        {
+          "src/smtp.ts": "export class SmtpMailer { send() {} }",
+          "src/main.ts":
+            "import { SmtpMailer } from './smtp'; function start(m: SmtpMailer) { m.send(); }",
+        },
+      ],
+    ],
+  },
+  "dip/no-infrastructure-import": {
+    bad: [
+      [
+        "ready-made client",
+        file(
+          "import { crm } from '../infrastructure/crm'; export async function find(id) { return crm.fetch(id); }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "given as a parameter",
+        file("export async function find(crm, id) { return crm.fetch(id); }"),
+      ],
+      [
+        "wiring",
+        file(
+          "import { crm } from '../infrastructure/crm'; export function start() { crm.connect(); }",
+          "src/main.ts",
+        ),
+      ],
+    ],
+  },
+  "dip/no-vendor-contract": {
+    bad: [
+      [
+        "database type in an interface",
+        file(
+          "import type { QueryResult } from 'pg'; export interface Orders { find(id: string): Promise<QueryResult>; }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "own types",
+        file(
+          "interface Order { id: string } export interface Orders { find(id: string): Promise<Order>; }",
+        ),
+      ],
+    ],
+  },
+  "abstraction/no-leaked-response": {
+    bad: [
+      [
+        "from a service",
+        file(
+          "import { HttpResponse } from '@angular/common/http'; export class Api { load(): Promise<HttpResponse<string>> { return x(); } }",
+        ),
+      ],
+      [
+        "from a hook",
+        file(
+          "import axios, { AxiosResponse } from 'axios'; import { useState } from 'react'; export function useUsers() { const [r, setR] = useState<AxiosResponse>(); return r; }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "private",
+        file(
+          "import { HttpResponse } from '@angular/common/http'; export class Api { private load(): Promise<HttpResponse<string>> { return x(); } }",
+        ),
+      ],
+      [
+        "interceptor",
+        file(
+          "import type { AxiosResponse } from 'axios'; export function authInterceptor(r: AxiosResponse): AxiosResponse { return r; }",
+        ),
+      ],
+    ],
+  },
+  "abstraction/no-repeated-parsing": {
+    bad: [
+      [
+        "two functions split it",
+        file(
+          "export function f(o) { return o.slot.split('|')[0]; } export function g(o) { return o.slot.split('|')[1]; }",
+        ),
+      ],
+    ],
+    good: [
+      ["one place", file("export function f(o) { return o.slot.split('|'); }")],
+      [
+        "file extension",
+        file(
+          "export function f(o) { return o.name.split('.')[0]; } export function g(o) { return o.name.split('.')[1]; }",
+        ),
+      ],
+    ],
+  },
+  "abstraction/no-magic-index": {
+    bad: [
+      [
+        "row positions in a component",
+        file(
+          "export function Row({ r }) { return <p>{r[0]} {r[1]} {r[2]} {r[3]}</p>; }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "where data is loaded",
+        file(
+          "export function toUser(r) { return { a: r[0], b: r[1], c: r[2], d: r[3] }; }",
+        ),
+      ],
+    ],
+  },
+  "abstraction/no-exposed-steps": {
+    bad: [
+      [
+        "five steps in order",
+        file(
+          "export function f(agent) { agent.open(); agent.login(); agent.write(); agent.run(); agent.close(); }",
+        ),
+      ],
+    ],
+    good: [["one method", file("export function f(agent) { agent.run(); }")]],
+  },
+  "encapsulation/no-private-access": {
+    bad: [
+      [
+        "with brackets",
+        file(
+          "class A { private n = 1; go() {} } export function f(a: A) { return a['n']; }",
+        ),
+      ],
+      [
+        "with as any",
+        file(
+          "class A { private n = 1; go() {} } export function f(a: A) { return (a as any).n; }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "a public member",
+        file(
+          "class A { n = 1; go() {} } export function f(a: A) { return a['n']; }",
+        ),
+      ],
+    ],
+  },
+  "encapsulation/no-changed-input": {
+    bad: [
+      [
+        "Angular input",
+        file(
+          `declare const Input: any; ${angular}@Component({}) class List { @Input() items: string[] = []; undo() { this.items.pop(); } }`,
+        ),
+      ],
+      [
+        "React prop",
+        file(
+          "export function List({ items }) { items.sort(); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "a copy",
+        file(
+          "export function List({ items }) { const own = [...items].sort(); return <p>{own}</p>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "its own field",
+        file(
+          `${angular}@Component({}) class List { items: string[] = []; undo() { this.items.pop(); } }`,
+        ),
+      ],
+      [
+        "a ref",
+        file(
+          "export function List({ inputRef }) { inputRef.current = 1; return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+  },
+  "encapsulation/no-global-element": {
+    bad: [
+      [
+        "by id",
+        file(
+          `${angular}@Component({}) class Chart { draw() { document.getElementById('chart'); } }`,
+        ),
+      ],
+    ],
+    good: [["outside a component", file("document.getElementById('chart');")]],
+  },
+  "encapsulation/no-remote-control": {
+    bad: [
+      [
+        "a service sets its fields",
+        file(
+          "class Job { status = 1; at = 0; constructor(readonly id: string) {} } class Jobs { start(j: Job) { j.status = 2; j.at = 1; } stop(j: Job) { j.status = 3; } }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "it has its own methods",
+        file(
+          "class Job { status = 1; at = 0; constructor(readonly id: string) {} start() { this.status = 2; } } class Jobs { start(j: Job) { j.start(); } stop(j: Job) { j.start(); } }",
+        ),
+      ],
+    ],
+  },
+  "inheritance/no-component-inheritance": {
+    bad: [
+      [
+        "extends a component",
+        file(
+          "class Card extends React.Component { render() { return null; } } class BigCard extends Card {}",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "extends React only",
+        file(
+          "class Card extends React.Component { render() { return null; } }",
+          "src/a.tsx",
+        ),
+      ],
+    ],
+  },
+  "inheritance/no-fragile-override": {
+    bad: [
+      [
+        "counts twice",
+        file(
+          "class A { add(n: number) { x(n); } addAll(l: number[]) { for (const n of l) this.add(n); } } class B extends A { c = 0; add(n: number) { this.c++; super.add(n); } addAll(l: number[]) { this.c += l.length; super.addAll(l); } }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "counts once",
+        file(
+          "class A { add(n: number) { x(n); } addAll(l: number[]) { for (const n of l) this.add(n); } } class B extends A { c = 0; add(n: number) { this.c++; super.add(n); } }",
+        ),
+      ],
+    ],
+  },
+  "inheritance/no-extends-for-fields": {
+    bad: [
+      [
+        "a message is not a member",
+        file(
+          "interface Member { id: string } interface Message extends Member { body: string } export function make(m: Member, body: string): Message { return { ...m, body }; }",
+        ),
+      ],
+    ],
+    good: [
+      [
+        "a kind of it",
+        file(
+          "interface User { id: string } interface AdminUser extends User { level: number } export function make(u: User): AdminUser { return { ...u, level: 1 }; }",
+        ),
+      ],
+    ],
+  },
   "srp/class-size": {
     bad: [
       [

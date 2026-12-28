@@ -1,6 +1,6 @@
-import ts from 'typescript';
-import { branchesIn, equality } from '../ast.ts';
-import { defineRule } from '../types.ts';
+import ts from "typescript";
+import { branchesIn, equality } from "../ast.ts";
+import { defineRule } from "../types.ts";
 
 export const noInstanceofChain = defineRule({
   id: "polymorphism/no-instanceof-chain",
@@ -24,12 +24,19 @@ export const noInstanceofChain = defineRule({
       if (
         ts.isBinaryExpression(e) &&
         e.operatorToken.kind === ts.SyntaxKind.InKeyword
-      )
-        return {
-          value: e.right.getText(),
-          name: e.left.getText(),
-          isOwn: false,
-        };
+      ) {
+        const type = project.typeOf(e.right);
+        const isOwn =
+          type.isUnion() &&
+          type.types.every((t) =>
+            t
+              .getSymbol()
+              ?.declarations?.some(
+                (d) => ts.isClassDeclaration(d) && project.isOwn(d),
+              ),
+          );
+        return { value: e.right.getText(), name: e.left.getText(), isOwn };
+      }
       const sides = equality(e);
       return sides?.left.getText().endsWith(".constructor.name")
         ? {
