@@ -1,0 +1,75 @@
+import ts from 'typescript';
+import { ClassModel } from '../class-model.js';
+
+const COLLABORATOR = /(Service|Repository|Store|Controller|Manager|Gateway|Client|Mailer|Notifier|Sender|Publisher|Adapter|Provider|Logger|Api|Dao)$/;
+
+/** `field = new X()` or `this.field = new X()`: the class picked its own collaborator and keeps it. */
+function isKeptInField(node) {
+  const { parent } = node;
+  if (ts.isPropertyDeclaration(parent)) return true;
+  return ts.isBinaryExpression(parent) && ts.isPropertyAccessExpression(parent.left) && parent.left.expression.kind === ts.SyntaxKind.ThisKeyword;
+}
+
+export const noNewService = {
+  id: 'dip/no-new-service',
+  description: 'A class is given its services, it does not create them',
+  severity: 'error',
+  options: { allowIn: '(Factory|Container|Module)$' },
+  create: ({ options, project, report }) => ({
+    node(node) {
+      if (!ts.isNewExpression(node)) return;
+      const declaration = project.classOf(node.expression);
+      if (!declaration) return;
+      const target = new ClassModel(declaration, project);
+      const owner = ts.findAncestor(node, ts.isClassDeclaration);
+      const kept = Boolean(owner) && isKeptInField(node);
+      // A factory next to the class it makes is the right place for `new`, unless it keeps the result.
+      if (!kept && declaration.getSourceFile() === node.getSourceFile()) return;
+      // Without a framework, code outside classes is where the app gets wired together.
+      if (!target.isInjectable && !(owner && (target.isService || COLLABORATOR.test(target.name)))) return;
+      if (owner && new RegExp(options.allowIn).test(owner.name?.text)) return;
+      if (ts.findAncestor(node, (n) => ts.isPropertyAssignment(n) && n.name.getText() === 'useFactory')) return;
+      report(node, target.name, `${target.name} is a service. Pass it in instead of creating it with new`);
+    },
+  }),
+};
+
+const inside = (file, folder) => file.startsWith(folder.replace(/\/*$/, '/'));
+
+/** Calls back with (node, from, to, specifier) for every import that stays inside the project. */
+const eachImport = (project, visit) => (file) => {
+  const from = project.relative(file.fileName);
+  for (const { node, specifier } of project.importsOf(file)) {
+    const to = project.resolveImport(specifier, file.fileName);
+    if (to) visit(node, from, to, specifier);
+  }
+};
+
+export const importBoundaries = {
+  id: 'dip/import-boundaries',
+  description: 'One folder does not import from another (does nothing until you set `forbid`)',
+  severity: 'error',
+  options: { forbid: [] },
+  create: ({ options, project, report }) => ({
+    file: eachImport(project, (node, from, to, specifier) => {
+      const banned = options.forbid.find((f) => inside(from, f.from) && inside(to, f.to));
+      if (banned) report(node, to, `${banned.from} must not import from ${banned.to} (${specifier})`);
+    }),
+  }),
+};
+
+export const isolatedFolders = {
+  id: 'dip/isolated-folders',
+  description: 'Features side by side do not import from each other (does nothing until you set `folders`)',
+  severity: 'warn',
+  options: { folders: [] },
+  create: ({ options, project, report }) => ({
+    file: eachImport(project, (node, from, to, specifier) => {
+      for (const parent of options.folders) {
+        if (!inside(from, parent) || !inside(to, parent)) continue;
+        const child = (f) => f.slice(parent.replace(/\/*$/, '/').length).split('/')[0];
+        if (child(from) !== child(to)) report(node, to, `${child(from)} must not import from its sibling ${child(to)} (${specifier})`);
+      }
+    }),
+  }),
+};
