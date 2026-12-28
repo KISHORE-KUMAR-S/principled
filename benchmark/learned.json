@@ -1,0 +1,822 @@
+[
+  {
+    "split": "tune",
+    "id": "blind-0-0",
+    "principles": ["srp"],
+    "files": {
+      "src/library/LoanLedger.ts": "export interface Loan {\n  readonly id: string;\n  readonly memberName: string;\n  readonly bookTitle: string;\n  readonly dueOn: Date;\n  readonly returnedOn?: Date;\n}\n\nconst DAY_MS = 86_400_000;\n\nexport class LoanLedger {\n  private readonly loans = new Map<string, Loan>();\n\n  record(loan: Loan): void {\n    if (this.loans.has(loan.id)) {\n      throw new Error(`Loan ${loan.id} is already recorded`);\n    }\n    this.loans.set(loan.id, loan);\n  }\n\n  overdue(asOf: Date): Loan[] {\n    return [...this.loans.values()].filter(\n      (loan) => !loan.returnedOn && loan.dueOn < asOf,\n    );\n  }\n\n  fineInCents(loan: Loan, asOf: Date): number {\n    const daysLate = Math.floor((asOf.getTime() - loan.dueOn.getTime()) / DAY_MS);\n    return Math.min(Math.max(daysLate, 0) * 25, 1500);\n  }\n\n  overdueHtml(asOf: Date): string {\n    const rows = this.overdue(asOf).map((loan) => {\n      const fine = (this.fineInCents(loan, asOf) / 100).toFixed(2);\n      return `<tr><td>${escapeHtml(loan.memberName)}</td><td>${escapeHtml(loan.bookTitle)}</td><td>$${fine}</td></tr>`;\n    });\n    return `<table class=\"overdue\"><tbody>${rows.join('')}</tbody></table>`;\n  }\n}\n\nfunction escapeHtml(value: string): string {\n  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-0-1",
+    "principles": ["srp"],
+    "files": {
+      "src/playlists/playlist.routes.ts": "import { Router } from 'express';\nimport type { Pool } from 'pg';\n\nexport function playlistRoutes(db: Pool): Router {\n  const router = Router();\n\n  router.post('/playlists/:id/tracks', async (req, res, next) => {\n    try {\n      const { trackId } = req.body ?? {};\n      if (typeof trackId !== 'string' || trackId.length === 0) {\n        res.status(400).json({ error: 'trackId is required' });\n        return;\n      }\n\n      const { rows } = await db.query(\n        `SELECT u.plan, COUNT(pt.track_id)::int AS total\n           FROM playlists p\n           JOIN users u ON u.id = p.owner_id\n           LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id\n          WHERE p.id = $1\n          GROUP BY u.plan`,\n        [req.params.id],\n      );\n      if (rows.length === 0) {\n        res.status(404).json({ error: 'Playlist not found' });\n        return;\n      }\n\n      const limit = rows[0].plan === 'premium' ? 10000 : 200;\n      if (rows[0].total >= limit) {\n        res.status(409).json({ error: `Playlist is limited to ${limit} tracks` });\n        return;\n      }\n\n      await db.query(\n        'INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1, $2, $3)',\n        [req.params.id, trackId, rows[0].total + 1],\n      );\n      res.status(201).json({ trackId, position: rows[0].total + 1 });\n    } catch (err) {\n      next(err);\n    }\n  });\n\n  return router;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-0-2",
+    "principles": ["srp"],
+    "files": {
+      "src/claims/settlement.ts": "export interface Claim {\n  readonly id: string;\n  readonly lossAmount: number;\n  readonly deductible: number;\n  readonly coverageLimit: number;\n  readonly claimantEmail: string;\n}\n\nexport interface Settlement {\n  readonly claimId: string;\n  readonly payout: number;\n}\n\nexport interface Mailer {\n  send(to: string, subject: string, body: string): Promise<void>;\n}\n\nexport interface AuditLog {\n  append(event: string, details: Record<string, unknown>): Promise<void>;\n}\n\nexport async function calculateSettlement(\n  claim: Claim,\n  mailer: Mailer,\n  audit: AuditLog,\n): Promise<Settlement> {\n  const covered = Math.min(claim.lossAmount, claim.coverageLimit);\n  const payout = Math.max(covered - claim.deductible, 0);\n\n  await audit.append('settlement.calculated', { claimId: claim.id, payout });\n\n  const body =\n    payout > 0\n      ? `Your claim ${claim.id} has been settled for $${payout.toFixed(2)}.`\n      : `Your claim ${claim.id} falls below your deductible, so no payment is due.`;\n  await mailer.send(claim.claimantEmail, 'Your claim decision', body);\n\n  return { claimId: claim.id, payout };\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-1-0",
+    "principles": ["ocp", "polymorphism"],
+    "files": {
+      "src/wards/ward.repository.ts": "export type WardKind = 'general' | 'intensive' | 'maternity';\n\nexport interface Ward {\n  id: string;\n  kind: WardKind;\n  occupiedBeds: number;\n}\n\nexport abstract class WardRepository {\n  abstract findById(id: string): Promise<Ward | null>;\n}\n",
+      "src/wards/ward-staffing.service.ts": "import { Injectable, NotFoundException } from '@nestjs/common';\nimport { Ward, WardRepository } from './ward.repository';\n\n@Injectable()\nexport class WardStaffingService {\n  constructor(private readonly wards: WardRepository) {}\n\n  async planShift(wardId: string) {\n    const ward = await this.wards.findById(wardId);\n    if (!ward) throw new NotFoundException(`Ward ${wardId} not found`);\n\n    return {\n      wardId: ward.id,\n      nurses: this.nursesFor(ward),\n      roundsEveryMinutes: this.roundInterval(ward),\n    };\n  }\n\n  private nursesFor(ward: Ward): number {\n    if (ward.kind === 'intensive') return ward.occupiedBeds;\n    if (ward.kind === 'maternity') return Math.ceil(ward.occupiedBeds / 4) + 1;\n    return Math.ceil(ward.occupiedBeds / 8);\n  }\n\n  private roundInterval(ward: Ward): number {\n    if (ward.kind === 'intensive') return 15;\n    if (ward.kind === 'maternity') return 60;\n    return 240;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-1-1",
+    "principles": ["ocp", "srp"],
+    "files": {
+      "src/app/stock/stock-line-list.component.ts": "import { Component, EventEmitter, Input, Output } from '@angular/core';\n\nexport interface StockLine {\n  sku: string;\n  bin: string;\n  onHand: number;\n  expected: number;\n}\n\n@Component({\n  selector: 'app-stock-line-list',\n  standalone: true,\n  template: `\n    @for (line of lines; track line.sku) {\n      <div class=\"line\">\n        <strong>{{ line.sku }}</strong>\n        @if (forPicking) {\n          <span>Go to bin {{ line.bin }}</span>\n          <button (click)=\"confirmed.emit(line)\">Picked</button>\n        }\n        @if (forReceiving) {\n          <span>{{ line.expected }} due in</span>\n          <button (click)=\"confirmed.emit(line)\">Received</button>\n        }\n        @if (forCycleCount) {\n          <span>Bin {{ line.bin }}, system says {{ line.onHand }}</span>\n          <button (click)=\"confirmed.emit(line)\">Counted</button>\n        }\n      </div>\n    }\n  `,\n})\nexport class StockLineListComponent {\n  @Input({ required: true }) lines: StockLine[] = [];\n  @Input() forPicking = false;\n  @Input() forReceiving = false;\n  @Input() forCycleCount = false;\n  @Output() confirmed = new EventEmitter<StockLine>();\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-1-2",
+    "principles": ["ocp", "polymorphism"],
+    "files": {
+      "src/league/incidents.ts": "export abstract class Incident {\n  constructor(readonly teamId: string, readonly minute: number) {}\n}\n\nexport class Booking extends Incident {}\n\nexport class Dismissal extends Incident {\n  constructor(teamId: string, minute: number, readonly violent: boolean) {\n    super(teamId, minute);\n  }\n}\n\nexport class LateKickOff extends Incident {\n  constructor(teamId: string, readonly delayMinutes: number) {\n    super(teamId, 0);\n  }\n}\n",
+      "src/league/fair-play-table.ts": "import { Booking, Dismissal, Incident, LateKickOff } from './incidents';\n\nexport class FairPlayTable {\n  private readonly penalties = new Map<string, number>();\n\n  record(incident: Incident): void {\n    let points: number;\n    if (incident instanceof Booking) {\n      points = 1;\n    } else if (incident instanceof Dismissal) {\n      points = incident.violent ? 5 : 3;\n    } else if (incident instanceof LateKickOff) {\n      points = Math.ceil(incident.delayMinutes / 5);\n    } else {\n      throw new Error('Unknown incident');\n    }\n    this.penalties.set(incident.teamId, this.pointsFor(incident.teamId) + points);\n  }\n\n  pointsFor(teamId: string): number {\n    return this.penalties.get(teamId) ?? 0;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-2-0",
+    "principles": ["lsp", "isp", "inheritance"],
+    "files": {
+      "src/app/payments/payment.service.ts": "import { HttpClient } from '@angular/common/http';\nimport { Injectable, inject } from '@angular/core';\nimport { Observable, of } from 'rxjs';\n\nexport interface Receipt { orderId: string; amount: number; }\n\nexport abstract class PaymentService {\n  abstract charge(orderId: string, amount: number): Observable<Receipt>;\n  abstract refund(orderId: string, amount: number): Observable<Receipt>;\n}\n\n@Injectable()\nexport class CardPaymentService extends PaymentService {\n  private readonly http = inject(HttpClient);\n\n  override charge(orderId: string, amount: number): Observable<Receipt> {\n    return this.http.post<Receipt>('/api/card/charges', { orderId, amount });\n  }\n\n  override refund(orderId: string, amount: number): Observable<Receipt> {\n    return this.http.post<Receipt>('/api/card/refunds', { orderId, amount });\n  }\n}\n\n@Injectable()\nexport class CashPaymentService extends PaymentService {\n  override charge(orderId: string, amount: number): Observable<Receipt> {\n    return of({ orderId, amount });\n  }\n\n  override refund(): Observable<Receipt> {\n    throw new Error('Cash orders cannot be refunded');\n  }\n}\n",
+      "src/app/orders/cancel-order.component.ts": "import { Component, inject, input, output } from '@angular/core';\nimport { PaymentService, Receipt } from '../payments/payment.service';\n\n@Component({\n  selector: 'app-cancel-order',\n  standalone: true,\n  template: `<button type=\"button\" (click)=\"cancel()\">Cancel order</button>`,\n})\nexport class CancelOrderComponent {\n  private readonly payments = inject(PaymentService);\n  readonly orderId = input.required<string>();\n  readonly total = input.required<number>();\n  readonly cancelled = output<Receipt>();\n\n  cancel(): void {\n    this.payments.refund(this.orderId(), this.total()).subscribe((receipt) => this.cancelled.emit(receipt));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-2-1",
+    "principles": ["lsp"],
+    "files": {
+      "src/timetable/periodPickers.tsx": "export interface Period { id: string; label: string; startsAt: string; }\n\nexport interface PeriodPickerProps {\n  periods: Period[];\n  value: string | null;\n  onChange: (periodId: string) => void;\n}\n\nexport function LessonPeriodPicker({ periods, value, onChange }: PeriodPickerProps) {\n  return (\n    <select aria-label=\"Period\" value={value ?? ''} onChange={(e) => onChange(e.target.value)}>\n      <option value=\"\" disabled>Choose a period</option>\n      {periods.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}\n    </select>\n  );\n}\n\nexport function ExamPeriodPicker({ periods, value, onChange }: PeriodPickerProps) {\n  const selected = periods.find((p) => p.id === value) as Period;\n  return (\n    <fieldset>\n      <legend>Exam starts at {selected.startsAt}</legend>\n      {periods.map((p) => (\n        <button key={p.id} type=\"button\" aria-pressed={p.id === selected.id} onClick={() => onChange(p.id)}>\n          {p.label}\n        </button>\n      ))}\n    </fieldset>\n  );\n}\n",
+      "src/timetable/ScheduleEntryForm.tsx": "import { useState, type ComponentType } from 'react';\nimport type { Period, PeriodPickerProps } from './periodPickers';\n\ninterface Props {\n  periods: Period[];\n  Picker: ComponentType<PeriodPickerProps>;\n  onSave: (periodId: string) => void;\n}\n\nexport function ScheduleEntryForm({ periods, Picker, onSave }: Props) {\n  const [periodId, setPeriodId] = useState<string | null>(null);\n  return (\n    <form onSubmit={(e) => { e.preventDefault(); if (periodId) onSave(periodId); }}>\n      <Picker periods={periods} value={periodId} onChange={setPeriodId} />\n      <button disabled={!periodId}>Save</button>\n    </form>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-2-2",
+    "principles": ["lsp"],
+    "files": {
+      "src/editor/filters.ts": "export interface Bitmap {\n  readonly width: number;\n  readonly height: number;\n  readonly pixels: Uint8ClampedArray;\n}\n\nexport interface Filter {\n  /** Returns a new bitmap and leaves the source unchanged. */\n  apply(source: Bitmap): Bitmap;\n}\n\nexport class InvertFilter implements Filter {\n  apply(source: Bitmap): Bitmap {\n    const pixels = source.pixels.map((v, i) => (i % 4 === 3 ? v : 255 - v));\n    return { ...source, pixels };\n  }\n}\n\nexport class BrightnessFilter implements Filter {\n  constructor(private readonly offset: number) {}\n\n  apply(source: Bitmap): Bitmap {\n    const { pixels } = source;\n    for (let i = 0; i < pixels.length; i++) {\n      if (i % 4 !== 3) pixels[i] += this.offset;\n    }\n    return source;\n  }\n}\n",
+      "src/editor/EditSession.ts": "import type { Bitmap, Filter } from './filters';\n\nexport class EditSession {\n  private readonly history: Bitmap[] = [];\n\n  constructor(private current: Bitmap) {}\n\n  apply(filter: Filter): Bitmap {\n    this.history.push(this.current);\n    this.current = filter.apply(this.current);\n    return this.current;\n  }\n\n  undo(): Bitmap {\n    this.current = this.history.pop() ?? this.current;\n    return this.current;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-3-0",
+    "principles": ["isp"],
+    "files": {
+      "src/components/StaySummary.tsx": "export interface Booking {\n  id: string;\n  guestName: string;\n  guestEmail: string;\n  checkIn: string;\n  checkOut: string;\n  roomId: string;\n  ratePlanCode: string;\n  cardLastFour: string;\n  loyaltyNumber: string | null;\n  cancellationDeadline: string;\n}\n\ninterface StaySummaryProps {\n  booking: Booking;\n}\n\nconst formatter = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });\n\nexport function StaySummary({ booking }: StaySummaryProps) {\n  return (\n    <p className=\"stay-summary\">\n      {formatter.format(new Date(booking.checkIn))} to{' '}\n      {formatter.format(new Date(booking.checkOut))}\n    </p>\n  );\n}\n",
+      "src/components/SearchHeader.tsx": "import { StaySummary } from './StaySummary';\n\ninterface SearchHeaderProps {\n  city: string;\n  checkIn: string;\n  checkOut: string;\n}\n\nexport function SearchHeader({ city, checkIn, checkOut }: SearchHeaderProps) {\n  const booking = {\n    id: '', guestName: '', guestEmail: '', roomId: '', ratePlanCode: '',\n    cardLastFour: '', loyaltyNumber: null, cancellationDeadline: '',\n    checkIn, checkOut,\n  };\n\n  return (\n    <header>\n      <h1>Hotels in {city}</h1>\n      <StaySummary booking={booking} />\n    </header>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-3-1",
+    "principles": ["isp", "lsp"],
+    "files": {
+      "src/fleet/vehicles.ts": "export interface FleetVehicle {\n  readonly plate: string;\n  recordTrip(km: number): void;\n  refuel(litres: number): void;\n  chargeBattery(kwh: number): void;\n}\n\nexport class PetrolCar implements FleetVehicle {\n  private odometerKm = 0;\n  private fuelLitres = 0;\n\n  constructor(readonly plate: string, private readonly tankLitres: number) {}\n\n  recordTrip(km: number): void {\n    this.odometerKm += km;\n  }\n\n  refuel(litres: number): void {\n    this.fuelLitres = Math.min(this.tankLitres, this.fuelLitres + litres);\n  }\n\n  chargeBattery(_kwh: number): void {\n    throw new Error(`${this.plate} has no traction battery`);\n  }\n}\n\nexport class ElectricCar implements FleetVehicle {\n  private odometerKm = 0;\n  private storedKwh = 0;\n\n  constructor(readonly plate: string, private readonly capacityKwh: number) {}\n\n  recordTrip(km: number): void {\n    this.odometerKm += km;\n  }\n\n  refuel(_litres: number): void {\n    throw new Error(`${this.plate} has no fuel tank`);\n  }\n\n  chargeBattery(kwh: number): void {\n    this.storedKwh = Math.min(this.capacityKwh, this.storedKwh + kwh);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-3-2",
+    "principles": ["isp"],
+    "files": {
+      "src/banking/bankingApi.ts": "export interface Transaction {\n  id: string;\n  category: string;\n  amountCents: number;\n}\n\nexport interface BankingApi {\n  listTransactions(accountId: string, month: string): Promise<Transaction[]>;\n  transfer(fromId: string, toId: string, amountCents: number): Promise<string>;\n  openAccount(customerId: string, currency: string): Promise<string>;\n  closeAccount(accountId: string): Promise<void>;\n  freezeCard(cardId: string): Promise<void>;\n  orderCard(accountId: string): Promise<string>;\n  applyForLoan(customerId: string, amountCents: number): Promise<string>;\n  updateAddress(customerId: string, address: string): Promise<void>;\n}\n",
+      "src/banking/monthlySpending.ts": "import type { BankingApi } from './bankingApi';\n\nexport async function getMonthlySpending(\n  api: BankingApi,\n  accountId: string,\n  month: string,\n): Promise<Map<string, number>> {\n  const transactions = await api.listTransactions(accountId, month);\n  const totals = new Map<string, number>();\n\n  for (const { category, amountCents } of transactions) {\n    if (amountCents >= 0) continue;\n    totals.set(category, (totals.get(category) ?? 0) - amountCents);\n  }\n\n  return totals;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-4-0",
+    "principles": ["dip"],
+    "files": {
+      "src/playback/PlaybackSession.ts": "import { MySqlListeningHistory } from '../storage/MySqlListeningHistory';\nimport { CloudFrontStreamLocator } from '../streaming/CloudFrontStreamLocator';\n\nexport interface Track {\n  id: string;\n  title: string;\n  durationSeconds: number;\n}\n\nexport class PlaybackSession {\n  private readonly history = new MySqlListeningHistory('mysql://history-db:3306/plays');\n  private readonly locator = new CloudFrontStreamLocator('eu-west-1');\n  private current: Track | null = null;\n  private elapsedSeconds = 0;\n\n  constructor(private readonly listenerId: string) {}\n\n  async start(track: Track): Promise<string> {\n    await this.finishCurrent();\n    const url = await this.locator.locate(track.id);\n    this.current = track;\n    this.elapsedSeconds = 0;\n    return url;\n  }\n\n  advance(seconds: number): void {\n    if (!this.current || seconds <= 0) return;\n    this.elapsedSeconds = Math.min(\n      this.elapsedSeconds + seconds,\n      this.current.durationSeconds,\n    );\n  }\n\n  async finishCurrent(): Promise<void> {\n    if (!this.current) return;\n    const countsAsPlay = this.elapsedSeconds >= Math.min(30, this.current.durationSeconds / 2);\n    if (countsAsPlay) {\n      await this.history.record(this.listenerId, this.current.id, this.elapsedSeconds);\n    }\n    this.current = null;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-4-1",
+    "principles": ["dip", "abstraction"],
+    "files": {
+      "src/claims/claim-repository.ts": "import { QueryResult } from 'pg';\n\nexport interface ClaimRow {\n  id: string;\n  policy_id: string;\n  amount_cents: string;\n  status: 'open' | 'approved' | 'referred';\n}\n\nexport abstract class ClaimRepository {\n  abstract findById(id: string): Promise<QueryResult<ClaimRow>>;\n  abstract updateStatus(id: string, status: ClaimRow['status']): Promise<QueryResult>;\n}\n",
+      "src/claims/claims.service.ts": "import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';\nimport { ClaimRepository, ClaimRow } from './claim-repository';\n\nconst AUTO_APPROVAL_LIMIT_CENTS = 50_000;\n\n@Injectable()\nexport class ClaimsService {\n  constructor(private readonly claims: ClaimRepository) {}\n\n  async assess(claimId: string): Promise<ClaimRow['status']> {\n    const result = await this.claims.findById(claimId);\n    if (result.rowCount === 0) {\n      throw new NotFoundException(`Claim ${claimId} not found`);\n    }\n\n    const claim = result.rows[0];\n    if (claim.status !== 'open') {\n      throw new ConflictException(`Claim ${claimId} was already assessed`);\n    }\n\n    const amount = Number.parseInt(claim.amount_cents, 10);\n    const status = amount <= AUTO_APPROVAL_LIMIT_CENTS ? 'approved' : 'referred';\n    await this.claims.updateStatus(claim.id, status);\n    return status;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-4-2",
+    "principles": ["dip"],
+    "files": {
+      "src/notices/SmtpMailer.ts": "import { createTransport } from 'nodemailer';\n\nexport class SmtpMailer {\n  private readonly transport;\n\n  constructor(host: string, private readonly sender: string) {\n    this.transport = createTransport({ host, port: 587 });\n  }\n\n  async sendMail(to: string, subject: string, text: string): Promise<void> {\n    await this.transport.sendMail({ from: this.sender, to, subject, text });\n  }\n}\n",
+      "src/notices/overdueNotices.ts": "import { SmtpMailer } from './SmtpMailer';\n\nexport interface Loan {\n  bookTitle: string;\n  memberEmail: string;\n  dueOn: Date;\n}\n\nconst DAY_MS = 86_400_000;\nconst GRACE_DAYS = 2;\n\nfunction daysOverdue(loan: Loan, today: Date): number {\n  return Math.floor((today.getTime() - loan.dueOn.getTime()) / DAY_MS);\n}\n\nexport async function sendOverdueNotices(\n  loans: readonly Loan[],\n  today: Date,\n  mailer: SmtpMailer,\n): Promise<number> {\n  const overdue = loans.filter((loan) => daysOverdue(loan, today) > GRACE_DAYS);\n  for (const loan of overdue) {\n    const days = daysOverdue(loan, today);\n    await mailer.sendMail(\n      loan.memberEmail,\n      `Please return \"${loan.bookTitle}\"`,\n      `\"${loan.bookTitle}\" is ${days} days overdue. Please return or renew it.`,\n    );\n  }\n  return overdue.length;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-5-0",
+    "principles": ["encapsulation"],
+    "files": {
+      "src/stock/stock-ledger.service.ts": "import { ConflictException, Injectable } from '@nestjs/common';\n\n@Injectable()\nexport class StockLedger {\n  private readonly onHand = new Map<string, number>();\n  private readonly reserved = new Map<string, number>();\n\n  receive(sku: string, quantity: number): void {\n    this.onHand.set(sku, (this.onHand.get(sku) ?? 0) + quantity);\n  }\n\n  available(sku: string): number {\n    return (this.onHand.get(sku) ?? 0) - (this.reserved.get(sku) ?? 0);\n  }\n\n  reserve(sku: string, quantity: number): void {\n    if (quantity > this.available(sku)) {\n      throw new ConflictException(`Not enough stock for ${sku}`);\n    }\n    this.reserved.set(sku, (this.reserved.get(sku) ?? 0) + quantity);\n  }\n}\n",
+      "src/picking/picking.service.ts": "import { Injectable } from '@nestjs/common';\nimport { StockLedger } from '../stock/stock-ledger.service';\n\nexport interface PickedLine {\n  sku: string;\n  quantity: number;\n}\n\n@Injectable()\nexport class PickingService {\n  constructor(private readonly ledger: StockLedger) {}\n\n  confirmPick(lines: PickedLine[]): void {\n    for (const { sku, quantity } of lines) {\n      const onHand = this.ledger['onHand'].get(sku) ?? 0;\n      const reserved = this.ledger['reserved'].get(sku) ?? 0;\n\n      this.ledger['onHand'].set(sku, onHand - quantity);\n      this.ledger['reserved'].set(sku, reserved - quantity);\n    }\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-5-1",
+    "principles": ["encapsulation"],
+    "files": {
+      "src/app/standings/standings.store.ts": "import { Injectable, signal } from '@angular/core';\n\nexport interface Standing {\n  teamId: string;\n  name: string;\n  points: number;\n}\n\n@Injectable({ providedIn: 'root' })\nexport class StandingsStore {\n  readonly table = signal<Standing[]>([]);\n\n  load(rows: Standing[]): void {\n    this.table.set([...rows].sort((a, b) => b.points - a.points));\n  }\n}\n",
+      "src/app/standings/points-deduction.component.ts": "import { ChangeDetectionStrategy, Component, inject } from '@angular/core';\nimport { StandingsStore } from './standings.store';\n\n@Component({\n  selector: 'app-points-deduction',\n  standalone: true,\n  changeDetection: ChangeDetectionStrategy.OnPush,\n  template: `\n    @for (row of store.table(); track row.teamId) {\n      <p>{{ row.name }}: {{ row.points }}</p>\n      <button type=\"button\" (click)=\"deduct(row.teamId)\">Deduct 3</button>\n    }\n  `,\n})\nexport class PointsDeductionComponent {\n  protected readonly store = inject(StandingsStore);\n\n  protected deduct(teamId: string): void {\n    this.store.table.update((rows) =>\n      rows.map((row) =>\n        row.teamId === teamId ? { ...row, points: row.points - 3 } : row,\n      ),\n    );\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-5-2",
+    "principles": ["encapsulation"],
+    "files": {
+      "src/ward/ward.ts": "export interface Patient {\n  readonly id: string;\n  readonly name: string;\n}\n\nexport class Ward {\n  private readonly admitted: Patient[] = [];\n\n  constructor(\n    readonly name: string,\n    private readonly bedCount: number,\n  ) {}\n\n  get patients(): Patient[] {\n    return this.admitted;\n  }\n\n  admit(patient: Patient): void {\n    if (this.admitted.length >= this.bedCount) {\n      throw new Error(`${this.name} has no free beds`);\n    }\n    if (this.admitted.some((p) => p.id === patient.id)) {\n      throw new Error(`${patient.name} is already on ${this.name}`);\n    }\n    this.admitted.push(patient);\n  }\n}\n",
+      "src/ward/transfer-patient.ts": "import { Ward } from './ward';\n\nexport function transferPatient(patientId: string, from: Ward, to: Ward): void {\n  const index = from.patients.findIndex((p) => p.id === patientId);\n  if (index === -1) {\n    throw new Error(`Patient ${patientId} is not on ${from.name}`);\n  }\n\n  const [patient] = from.patients.splice(index, 1);\n  to.patients.push(patient);\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-6-0",
+    "principles": ["abstraction", "encapsulation", "srp"],
+    "files": {
+      "src/app/timetable/timetable.service.ts": "import { HttpClient, HttpResponse } from '@angular/common/http';\nimport { Injectable, inject } from '@angular/core';\nimport { Observable } from 'rxjs';\n\n@Injectable({ providedIn: 'root' })\nexport class TimetableService {\n  private readonly http = inject(HttpClient);\n\n  getWeek(classId: string, week: number): Observable<HttpResponse<{ rows: string[][] }>> {\n    return this.http.get<{ rows: string[][] }>(`/api/classes/${classId}/timetable`, {\n      params: { week },\n      observe: 'response',\n    });\n  }\n}\n",
+      "src/app/timetable/week-view.component.ts": "import { Component, Input, OnInit, inject } from '@angular/core';\nimport { TimetableService } from './timetable.service';\n\n@Component({\n  selector: 'app-week-view',\n  standalone: true,\n  template: `\n    <h2>Week {{ week }} (version {{ version }})</h2>\n    @for (lesson of lessons; track $index) {\n      <p>Day {{ lesson.day }}, period {{ lesson.period }}: {{ lesson.subject }} in {{ lesson.room }}</p>\n    }\n  `,\n})\nexport class WeekViewComponent implements OnInit {\n  @Input({ required: true }) classId!: string;\n  @Input({ required: true }) week!: number;\n\n  version = '';\n  lessons: { day: number; period: number; subject: string; room: string }[] = [];\n  private readonly timetable = inject(TimetableService);\n\n  ngOnInit(): void {\n    this.timetable.getWeek(this.classId, this.week).subscribe((response) => {\n      this.version = response.headers.get('X-Timetable-Rev') ?? '1';\n      this.lessons = (response.body?.rows ?? [])\n        .filter((row) => row[4] !== 'X')\n        .map((row) => ({ day: Number(row[0]), period: Number(row[1]), subject: row[2], room: row[3] }));\n    });\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-6-1",
+    "principles": ["abstraction", "encapsulation"],
+    "files": {
+      "src/editor/useFilterEngine.ts": "import { useMemo } from 'react';\n\nexport function useFilterEngine() {\n  return useMemo(() => {\n    const canvas = document.createElement('canvas');\n    const context = canvas.getContext('2d')!;\n    return {\n      resize: (width: number, height: number) => {\n        canvas.width = width;\n        canvas.height = height;\n      },\n      save: () => context.save(),\n      setFilter: (filter: string) => {\n        context.filter = filter;\n      },\n      draw: (photo: HTMLImageElement) => context.drawImage(photo, 0, 0),\n      restore: () => context.restore(),\n      toDataUrl: (type: string, quality: number) => canvas.toDataURL(type, quality),\n    };\n  }, []);\n}\n",
+      "src/editor/BrightnessPanel.tsx": "import { useState } from 'react';\nimport { useFilterEngine } from './useFilterEngine';\n\ninterface BrightnessPanelProps {\n  photo: HTMLImageElement;\n  onApply: (dataUrl: string) => void;\n}\n\nexport function BrightnessPanel({ photo, onApply }: BrightnessPanelProps) {\n  const engine = useFilterEngine();\n  const [brightness, setBrightness] = useState(100);\n\n  const apply = () => {\n    engine.resize(photo.naturalWidth, photo.naturalHeight);\n    engine.save();\n    engine.setFilter(`brightness(${brightness}%)`);\n    engine.draw(photo);\n    engine.restore();\n    onApply(engine.toDataUrl('image/jpeg', 0.92));\n  };\n\n  return (\n    <section>\n      <input type=\"range\" min={0} max={200} value={brightness} aria-label=\"Brightness\"\n        onChange={(event) => setBrightness(Number(event.target.value))} />\n      <button onClick={apply}>Apply</button>\n    </section>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-6-2",
+    "principles": ["abstraction", "encapsulation"],
+    "files": {
+      "src/delivery/slots.ts": "export interface DeliveryOrder {\n  id: string;\n  restaurant: string;\n  slot: string;\n}\n\nexport function describeSlot(order: DeliveryOrder): string {\n  const [zone, range] = order.slot.split('|');\n  const [start, end] = range.split('-');\n  return `${start.slice(0, 2)}:${start.slice(2)} to ${end.slice(0, 2)}:${end.slice(2)}, zone ${zone}`;\n}\n\nexport function isLate(order: DeliveryOrder, minutesNow: number): boolean {\n  const end = order.slot.split('|')[1].split('-')[1];\n  return minutesNow > Number(end.slice(0, 2)) * 60 + Number(end.slice(2));\n}\n",
+      "src/delivery/courierPlanner.ts": "import { DeliveryOrder } from './slots';\n\nexport function canShareCourier(first: DeliveryOrder, second: DeliveryOrder): boolean {\n  const [firstZone, firstRange] = first.slot.split('|');\n  const [secondZone, secondRange] = second.slot.split('|');\n  const [firstStart, firstEnd] = firstRange.split('-');\n  const [secondStart, secondEnd] = secondRange.split('-');\n\n  return firstZone === secondZone && firstStart < secondEnd && secondStart < firstEnd;\n}\n\nexport function sortByStart(orders: DeliveryOrder[]): DeliveryOrder[] {\n  return [...orders].sort((a, b) =>\n    a.slot.split('|')[1].slice(0, 4).localeCompare(b.slot.split('|')[1].slice(0, 4)),\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-7-0",
+    "principles": ["inheritance"],
+    "files": {
+      "src/components/RemoteListPanel.tsx": "import { Component, type ReactNode } from 'react';\n\ninterface ListState<T> {\n  items: T[];\n  loading: boolean;\n}\n\nexport abstract class RemoteListPanel<P, T> extends Component<P, ListState<T>> {\n  state: ListState<T> = { items: [], loading: true };\n\n  protected abstract url(): string;\n  protected abstract renderItem(item: T): ReactNode;\n\n  async componentDidMount() {\n    const response = await fetch(this.url());\n    const items: T[] = await response.json();\n    this.setState({ items, loading: false });\n  }\n\n  render(): ReactNode {\n    if (this.state.loading) return <p>Loading…</p>;\n    return <ul>{this.state.items.map((item) => this.renderItem(item))}</ul>;\n  }\n}\n",
+      "src/components/GuestReviewsPanel.tsx": "import { RemoteListPanel } from './RemoteListPanel';\n\ninterface Review {\n  id: string;\n  guest: string;\n  comment: string;\n}\n\nexport class GuestReviewsPanel extends RemoteListPanel<{ hotelId: string }, Review> {\n  protected url() {\n    return `/api/hotels/${this.props.hotelId}/reviews`;\n  }\n\n  protected renderItem(review: Review) {\n    return (\n      <li key={review.id}>\n        <strong>{review.guest}</strong>: {review.comment}\n      </li>\n    );\n  }\n\n  render() {\n    return (\n      <section>\n        <h2>Guest reviews ({this.state.items.length})</h2>\n        {super.render()}\n      </section>\n    );\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-7-1",
+    "principles": ["inheritance"],
+    "files": {
+      "src/billing/RentalCharges.ts": "export interface ChargeLine {\n  description: string;\n  amountCents: number;\n}\n\nexport class RentalCharges {\n  private readonly lines: ChargeLine[] = [];\n\n  add(line: ChargeLine): void {\n    this.lines.push(line);\n  }\n\n  addAll(lines: readonly ChargeLine[]): void {\n    for (const line of lines) {\n      this.add(line);\n    }\n  }\n\n  totalCents(): number {\n    return this.lines.reduce((sum, line) => sum + line.amountCents, 0);\n  }\n}\n",
+      "src/billing/LoyaltyRentalCharges.ts": "import { RentalCharges, type ChargeLine } from './RentalCharges';\n\nconst CENTS_PER_POINT = 100;\n\nexport class LoyaltyRentalCharges extends RentalCharges {\n  private earned = 0;\n\n  get points(): number {\n    return this.earned;\n  }\n\n  override add(line: ChargeLine): void {\n    this.earned += Math.floor(line.amountCents / CENTS_PER_POINT);\n    super.add(line);\n  }\n\n  override addAll(lines: readonly ChargeLine[]): void {\n    for (const line of lines) {\n      this.earned += Math.floor(line.amountCents / CENTS_PER_POINT);\n    }\n    super.addAll(lines);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-7-2",
+    "principles": ["inheritance", "lsp"],
+    "files": {
+      "src/accounts/account.ts": "export interface BankAccount {\n  iban: string;\n  holderName: string;\n  currency: 'EUR' | 'GBP';\n  balanceCents: number;\n}\n\nexport function totalBalance(accounts: readonly BankAccount[]): number {\n  return accounts.reduce((sum, account) => sum + account.balanceCents, 0);\n}\n",
+      "src/payments/standingOrder.ts": "import type { BankAccount } from '../accounts/account';\n\nexport interface StandingOrder extends BankAccount {\n  payeeIban: string;\n  amountCents: number;\n  dayOfMonth: number;\n}\n\nexport function createStandingOrder(\n  account: BankAccount,\n  payeeIban: string,\n  amountCents: number,\n  dayOfMonth: number,\n): StandingOrder {\n  if (amountCents <= 0) throw new RangeError('Amount must be positive');\n  if (dayOfMonth < 1 || dayOfMonth > 28) throw new RangeError('Day must be 1 to 28');\n  return { ...account, payeeIban, amountCents, dayOfMonth };\n}\n\nexport function isDue(order: StandingOrder, today: Date): boolean {\n  return today.getDate() === order.dayOfMonth;\n}\n\nexport function describeOrder(order: StandingOrder): string {\n  const amount = (order.amountCents / 100).toFixed(2);\n  return `${order.holderName} pays ${amount} ${order.currency} to ${order.payeeIban}`;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-8-0",
+    "principles": ["polymorphism", "ocp", "inheritance"],
+    "files": {
+      "src/policies/policy.ts": "export abstract class Policy {\n  constructor(\n    readonly policyNumber: string,\n    protected readonly basePremium: number,\n  ) {}\n\n  annualPremium(): number {\n    if (this instanceof MotorPolicy) {\n      const youngDriverLoading = this.driverAge < 25 ? 1.6 : 1;\n      return this.basePremium * youngDriverLoading;\n    }\n    if (this instanceof HomePolicy) {\n      return this.basePremium + this.rebuildCost * 0.0012;\n    }\n    if (this instanceof TravelPolicy) {\n      return this.basePremium + this.tripDays * 2.5;\n    }\n    return this.basePremium;\n  }\n\n  monthlyPremium(): number {\n    return Math.round((this.annualPremium() / 12) * 100) / 100;\n  }\n}\n\nexport class MotorPolicy extends Policy {\n  constructor(policyNumber: string, basePremium: number, readonly driverAge: number) {\n    super(policyNumber, basePremium);\n  }\n}\n\nexport class HomePolicy extends Policy {\n  constructor(policyNumber: string, basePremium: number, readonly rebuildCost: number) {\n    super(policyNumber, basePremium);\n  }\n}\n\nexport class TravelPolicy extends Policy {\n  constructor(policyNumber: string, basePremium: number, readonly tripDays: number) {\n    super(policyNumber, basePremium);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-8-1",
+    "principles": ["polymorphism", "ocp"],
+    "files": {
+      "src/loans/loan-terms.service.ts": "import { Injectable } from '@nestjs/common';\n\nexport type ItemKind = 'book' | 'dvd' | 'journal';\n\n@Injectable()\nexport class LoanTermsService {\n  loanDays(kind: ItemKind): number {\n    switch (kind) {\n      case 'book':\n        return 21;\n      case 'dvd':\n        return 7;\n      case 'journal':\n        return 3;\n    }\n  }\n\n  lateFee(kind: ItemKind, daysLate: number): number {\n    switch (kind) {\n      case 'book':\n        return Math.min(daysLate * 0.2, 10);\n      case 'dvd':\n        return daysLate * 1;\n      case 'journal':\n        return daysLate <= 1 ? 0 : 5 + daysLate * 0.5;\n    }\n  }\n\n  canRenew(kind: ItemKind, renewals: number, reserved: boolean): boolean {\n    switch (kind) {\n      case 'book':\n        return !reserved && renewals < 3;\n      case 'dvd':\n        return !reserved && renewals < 1;\n      case 'journal':\n        return false;\n    }\n  }\n}\n",
+      "src/loans/loan-terms.controller.ts": "import { Controller, Get, Param, ParseEnumPipe } from '@nestjs/common';\nimport { ItemKind, LoanTermsService } from './loan-terms.service';\n\nconst kinds = { book: 'book', dvd: 'dvd', journal: 'journal' } as const;\n\n@Controller('loan-terms')\nexport class LoanTermsController {\n  constructor(private readonly terms: LoanTermsService) {}\n\n  @Get(':kind')\n  show(@Param('kind', new ParseEnumPipe(kinds)) kind: ItemKind) {\n    return { kind, loanDays: this.terms.loanDays(kind) };\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-8-2",
+    "principles": ["polymorphism", "abstraction", "ocp"],
+    "files": {
+      "src/playback/playables.ts": "export class Song {\n  constructor(private readonly title: string, private readonly fileUrl: string) {}\n\n  playSong(): string {\n    return `Playing ${this.title} from ${this.fileUrl}`;\n  }\n}\n\nexport class PodcastEpisode {\n  constructor(private readonly show: string, private readonly resumeAt: number) {}\n\n  startEpisode(): string {\n    return `Resuming ${this.show} at ${this.resumeAt}s`;\n  }\n}\n\nexport class RadioStation {\n  constructor(private readonly name: string, private readonly streamUrl: string) {}\n\n  tuneIn(): string {\n    return `Live on ${this.name} via ${this.streamUrl}`;\n  }\n}\n",
+      "src/playback/play-queue.ts": "import { PodcastEpisode, RadioStation, Song } from './playables';\n\ntype QueueItem = Song | PodcastEpisode | RadioStation;\n\nexport class PlayQueue {\n  private readonly items: QueueItem[] = [];\n\n  add(item: QueueItem): void {\n    this.items.push(item);\n  }\n\n  playNext(): string | undefined {\n    const item = this.items.shift();\n    if (!item) return undefined;\n    if ('playSong' in item) return item.playSong();\n    if ('startEpisode' in item) return item.startEpisode();\n    return item.tuneIn();\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-9-0",
+    "principles": [],
+    "files": {
+      "src/library/Loan.ts": "export type LoanStatus = 'active' | 'overdue' | 'returned';\n\nconst MS_PER_DAY = 86_400_000;\nconst MAX_RENEWALS = 2;\n\nexport class Loan {\n  private returnedAt: Date | null = null;\n  private renewals = 0;\n\n  constructor(\n    readonly copyId: string,\n    readonly memberId: string,\n    private dueAt: Date,\n  ) {}\n\n  get dueDate(): Date {\n    return new Date(this.dueAt);\n  }\n\n  statusOn(date: Date): LoanStatus {\n    if (this.returnedAt) return 'returned';\n    return date > this.dueAt ? 'overdue' : 'active';\n  }\n\n  renew(today: Date, days: number): void {\n    if (days <= 0) throw new RangeError('Renewal must add at least one day');\n    const status = this.statusOn(today);\n    if (status !== 'active') throw new Error(`Cannot renew: loan is ${status}`);\n    if (this.renewals >= MAX_RENEWALS) throw new Error('Renewal limit reached');\n    this.dueAt = new Date(this.dueAt.getTime() + days * MS_PER_DAY);\n    this.renewals += 1;\n  }\n\n  giveBack(date: Date): void {\n    if (this.returnedAt) throw new Error('Copy was already returned');\n    this.returnedAt = new Date(date);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-9-1",
+    "principles": [],
+    "files": {
+      "src/ward/AdmissionDesk.ts": "export interface Bed {\n  readonly id: string;\n  readonly isolation: boolean;\n}\n\nexport interface Patient {\n  readonly id: string;\n  readonly infectious: boolean;\n}\n\nexport interface BedRegister {\n  findFree(isolation: boolean): Promise<Bed | undefined>;\n  assign(bedId: string, patientId: string): Promise<void>;\n}\n\nexport interface StaffNotifier {\n  patientAdmitted(patientId: string, bedId: string): Promise<void>;\n}\n\nexport class NoBedAvailableError extends Error {\n  constructor(readonly patientId: string) {\n    super(`No suitable bed for patient ${patientId}`);\n    this.name = 'NoBedAvailableError';\n  }\n}\n\nexport class AdmissionDesk {\n  constructor(\n    private readonly beds: BedRegister,\n    private readonly notifier: StaffNotifier,\n  ) {}\n\n  async admit(patient: Patient): Promise<Bed> {\n    const bed = await this.beds.findFree(patient.infectious);\n    if (!bed) throw new NoBedAvailableError(patient.id);\n    await this.beds.assign(bed.id, patient.id);\n    await this.notifier.patientAdmitted(patient.id, bed.id);\n    return bed;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-9-2",
+    "principles": [],
+    "files": {
+      "src/player/PlayQueue.ts": "import type { PlayOrder } from './PlayOrder';\n\nexport interface Track {\n  readonly id: string;\n  readonly title: string;\n  readonly seconds: number;\n}\n\nexport class PlayQueue {\n  private upcoming: Track[] = [];\n\n  constructor(private order: PlayOrder) {}\n\n  get tracks(): readonly Track[] {\n    return [...this.upcoming];\n  }\n\n  add(...tracks: Track[]): this {\n    this.upcoming.push(...tracks);\n    return this;\n  }\n\n  useOrder(order: PlayOrder): void {\n    this.order = order;\n  }\n\n  next(): Track | undefined {\n    if (this.upcoming.length === 0) return undefined;\n    const [track] = this.upcoming.splice(this.order.pick(this.upcoming.length), 1);\n    return track;\n  }\n}\n",
+      "src/player/PlayOrder.ts": "export interface PlayOrder {\n  /** Returns an index from 0 to length - 1; length is at least 1. */\n  pick(length: number): number;\n}\n\nexport class SequentialOrder implements PlayOrder {\n  pick(_length: number): number {\n    return 0;\n  }\n}\n\nexport class ShuffledOrder implements PlayOrder {\n  constructor(private readonly random: () => number = Math.random) {}\n\n  pick(length: number): number {\n    return Math.floor(this.random() * length);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-9-3",
+    "principles": [],
+    "files": {
+      "src/warehouse/StorageZone.ts": "export interface Parcel {\n  readonly sku: string;\n  readonly weightKg: number;\n  readonly maxTempC?: number;\n}\n\nexport abstract class StorageZone {\n  private readonly parcels: Parcel[] = [];\n\n  constructor(readonly code: string, private readonly capacityKg: number) {}\n\n  get loadKg(): number {\n    return this.parcels.reduce((sum, parcel) => sum + parcel.weightKg, 0);\n  }\n\n  tryStore(parcel: Parcel): boolean {\n    const fits = this.loadKg + parcel.weightKg <= this.capacityKg;\n    if (!fits || !this.isSuitableFor(parcel)) return false;\n    this.parcels.push(parcel);\n    return true;\n  }\n\n  protected abstract isSuitableFor(parcel: Parcel): boolean;\n}\n\nexport class AmbientZone extends StorageZone {\n  protected isSuitableFor(parcel: Parcel): boolean {\n    return parcel.maxTempC === undefined;\n  }\n}\n\nexport class ChilledZone extends StorageZone {\n  constructor(code: string, capacityKg: number, private readonly tempC: number) {\n    super(code, capacityKg);\n  }\n\n  protected isSuitableFor(parcel: Parcel): boolean {\n    return parcel.maxTempC !== undefined && this.tempC <= parcel.maxTempC;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-9-4",
+    "principles": [],
+    "files": {
+      "src/insurance/PremiumCalculator.ts": "import type { PremiumRule, QuoteRequest } from './rules';\n\nexport class PremiumCalculator {\n  constructor(private readonly rules: readonly PremiumRule[]) {}\n\n  calculate(request: QuoteRequest): number {\n    const factor = this.rules.reduce(\n      (total, rule) => total * rule.factorFor(request),\n      1,\n    );\n    return Math.round(request.basePremiumCents * factor);\n  }\n}\n",
+      "src/insurance/rules.ts": "export interface QuoteRequest {\n  readonly basePremiumCents: number;\n  readonly driverAge: number;\n  readonly claimFreeYears: number;\n}\n\nexport interface PremiumRule {\n  factorFor(request: QuoteRequest): number;\n}\n\nexport class DriverAgeRule implements PremiumRule {\n  factorFor({ driverAge }: QuoteRequest): number {\n    if (driverAge < 25) return 1.6;\n    if (driverAge > 75) return 1.3;\n    return 1;\n  }\n}\n\nexport class ClaimFreeRule implements PremiumRule {\n  private static readonly DISCOUNT_PER_YEAR = 0.05;\n  private static readonly MAX_DISCOUNT = 0.4;\n\n  factorFor({ claimFreeYears }: QuoteRequest): number {\n    const discount = claimFreeYears * ClaimFreeRule.DISCOUNT_PER_YEAR;\n    return 1 - Math.min(discount, ClaimFreeRule.MAX_DISCOUNT);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-10-0",
+    "principles": [],
+    "files": {
+      "src/ward/ward.ts": "export type BedStatus =\n  | { kind: 'free' }\n  | { kind: 'occupied'; patientId: string }\n  | { kind: 'cleaning' };\n\nexport class BedUnavailableError extends Error {\n  constructor(readonly bedId: string) {\n    super(`Bed ${bedId} is not available`);\n    this.name = 'BedUnavailableError';\n  }\n}\n\nexport class Ward {\n  readonly #beds: Map<string, BedStatus>;\n\n  constructor(readonly id: string, beds: Iterable<readonly [string, BedStatus]>) {\n    this.#beds = new Map(beds);\n  }\n\n  admit(patientId: string, bedId: string): void {\n    if (this.#beds.get(bedId)?.kind !== 'free') throw new BedUnavailableError(bedId);\n    this.#beds.set(bedId, { kind: 'occupied', patientId });\n  }\n\n  discharge(patientId: string): void {\n    for (const [bedId, status] of this.#beds) {\n      if (status.kind === 'occupied' && status.patientId === patientId) {\n        this.#beds.set(bedId, { kind: 'cleaning' });\n        return;\n      }\n    }\n  }\n\n  beds(): ReadonlyMap<string, Readonly<BedStatus>> {\n    return new Map([...this.#beds].map(([id, status]) => [id, { ...status }]));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-10-1",
+    "principles": [],
+    "files": {
+      "src/delivery/fee-rules.ts": "export interface Trip {\n  readonly distanceKm: number;\n  readonly subtotalCents: number;\n  readonly placedAt: Date;\n}\n\nexport interface FeeRule {\n  feeFor(trip: Trip): number;\n}\n\nexport class DistanceFee implements FeeRule {\n  constructor(private readonly centsPerKm: number) {}\n\n  feeFor(trip: Trip): number {\n    return Math.ceil(trip.distanceKm * this.centsPerKm);\n  }\n}\n\nexport class SmallOrderFee implements FeeRule {\n  constructor(private readonly minimumCents: number, private readonly feeCents: number) {}\n\n  feeFor(trip: Trip): number {\n    return trip.subtotalCents < this.minimumCents ? this.feeCents : 0;\n  }\n}\n\nexport class CombinedFee implements FeeRule {\n  constructor(private readonly rules: readonly FeeRule[]) {}\n\n  feeFor(trip: Trip): number {\n    return this.rules.reduce((total, rule) => total + rule.feeFor(trip), 0);\n  }\n}\n",
+      "src/server.ts": "import express from 'express';\nimport { CombinedFee, DistanceFee, SmallOrderFee } from './delivery/fee-rules';\nimport { quoteRouter } from './delivery/quote-router';\n\nconst fees = new CombinedFee([\n  new DistanceFee(60),\n  new SmallOrderFee(1500, 200),\n]);\n\nconst app = express();\napp.use(express.json());\napp.use('/quotes', quoteRouter(fees));\napp.listen(3000);\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-10-2",
+    "principles": [],
+    "files": {
+      "src/warehouse/stock-import.ts": "import { parse } from 'csv-parse/sync';\n\nexport interface StockLine {\n  readonly sku: string;\n  readonly quantity: number;\n}\n\nexport abstract class StockImport {\n  constructor(private readonly save: (lines: readonly StockLine[]) => Promise<void>) {}\n\n  async run(payload: string): Promise<number> {\n    const lines = this.read(payload);\n    const invalid = lines.find((l) => !l.sku || !Number.isInteger(l.quantity) || l.quantity < 0);\n    if (invalid) throw new RangeError(`Invalid stock line for \"${invalid.sku}\"`);\n    await this.save(lines);\n    return lines.length;\n  }\n\n  /** Returns every line in the payload; throws SyntaxError when it is malformed. */\n  protected abstract read(payload: string): StockLine[];\n}\n\nexport class CsvStockImport extends StockImport {\n  protected read(payload: string): StockLine[] {\n    let rows: string[][];\n    try {\n      rows = parse(payload, { skip_empty_lines: true, trim: true });\n    } catch (cause) {\n      throw new SyntaxError(`Malformed CSV: ${String(cause)}`);\n    }\n    return rows.map(([sku = '', quantity]) => ({ sku, quantity: Number(quantity || NaN) }));\n  }\n}\n\nexport class JsonStockImport extends StockImport {\n  protected read(payload: string): StockLine[] {\n    const rows: unknown = JSON.parse(payload);\n    if (!Array.isArray(rows)) throw new SyntaxError('Expected an array of stock lines');\n    return rows.map((row) => ({ sku: String(row?.sku ?? ''), quantity: Number(row?.quantity ?? NaN) }));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-10-3",
+    "principles": [],
+    "files": {
+      "src/timetable/lesson.store.ts": "export interface Lesson {\n  readonly teacherId: string;\n  readonly roomId: string;\n  readonly day: number;\n  readonly period: number;\n}\n\nexport abstract class LessonStore {\n  abstract findBySlot(day: number, period: number): Promise<readonly Lesson[]>;\n  abstract add(lesson: Lesson): Promise<void>;\n}\n",
+      "src/timetable/timetable.service.ts": "import { ConflictException, Injectable } from '@nestjs/common';\nimport { Lesson, LessonStore } from './lesson.store';\n\n@Injectable()\nexport class TimetableService {\n  constructor(private readonly lessons: LessonStore) {}\n\n  async schedule(lesson: Lesson): Promise<void> {\n    const sameSlot = await this.lessons.findBySlot(lesson.day, lesson.period);\n    if (sameSlot.some((other) => other.teacherId === lesson.teacherId)) {\n      throw new ConflictException('Teacher already has a lesson in this period');\n    }\n    if (sameSlot.some((other) => other.roomId === lesson.roomId)) {\n      throw new ConflictException('Room is already booked in this period');\n    }\n    await this.lessons.add(lesson);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-10-4",
+    "principles": [],
+    "files": {
+      "src/league/standings.ts": "export interface MatchResult {\n  readonly home: string;\n  readonly away: string;\n  readonly homeGoals: number;\n  readonly awayGoals: number;\n}\n\nexport interface Standing {\n  readonly team: string;\n  readonly points: number;\n  readonly goalDifference: number;\n}\n\nfunction pointsFor(margin: number): number {\n  if (margin > 0) return 3;\n  return margin === 0 ? 1 : 0;\n}\n\nexport function buildStandings(results: readonly MatchResult[]): Standing[] {\n  const table = new Map<string, Standing>();\n  const record = (team: string, margin: number): void => {\n    const row = table.get(team) ?? { team, points: 0, goalDifference: 0 };\n    table.set(team, {\n      team,\n      points: row.points + pointsFor(margin),\n      goalDifference: row.goalDifference + margin,\n    });\n  };\n  for (const { home, away, homeGoals, awayGoals } of results) {\n    record(home, homeGoals - awayGoals);\n    record(away, awayGoals - homeGoals);\n  }\n  return [...table.values()].sort(\n    (a, b) => b.points - a.points || b.goalDifference - a.goalDifference,\n  );\n}\n",
+      "src/league/standings.router.ts": "import { Router } from 'express';\nimport { buildStandings, MatchResult } from './standings';\n\ntype LoadResults = (seasonId: string) => Promise<readonly MatchResult[]>;\n\nexport function standingsRouter(loadResults: LoadResults): Router {\n  return Router().get('/:seasonId/standings', async (req, res, next) => {\n    try {\n      res.json(buildStandings(await loadResults(req.params.seasonId)));\n    } catch (error) {\n      next(error);\n    }\n  });\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-11-0",
+    "principles": [],
+    "files": {
+      "src/app/orders/order-status-label.pipe.ts": "import { Pipe, PipeTransform } from '@angular/core';\n\nexport type OrderStatus =\n  | { kind: 'placed' }\n  | { kind: 'cooking'; readyInMinutes: number }\n  | { kind: 'onTheWay'; courierName: string }\n  | { kind: 'delivered'; at: Date };\n\n@Pipe({ name: 'orderStatusLabel', standalone: true })\nexport class OrderStatusLabelPipe implements PipeTransform {\n  transform(status: OrderStatus): string {\n    switch (status.kind) {\n      case 'placed':\n        return 'Waiting for the restaurant';\n      case 'cooking':\n        return `Ready in ${status.readyInMinutes} min`;\n      case 'onTheWay':\n        return `${status.courierName} is on the way`;\n      case 'delivered':\n        return `Delivered at ${status.at.toLocaleTimeString()}`;\n    }\n  }\n}\n",
+      "src/app/orders/order-card.component.ts": "import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';\nimport { OrderStatus, OrderStatusLabelPipe } from './order-status-label.pipe';\n\n@Component({\n  selector: 'app-order-card',\n  standalone: true,\n  imports: [OrderStatusLabelPipe],\n  changeDetection: ChangeDetectionStrategy.OnPush,\n  template: `\n    <h3>{{ restaurant() }}</h3>\n    <p>{{ status() | orderStatusLabel }}</p>\n    <button type=\"button\" (click)=\"opened.emit()\">Details</button>\n  `,\n})\nexport class OrderCardComponent {\n  readonly restaurant = input.required<string>();\n  readonly status = input.required<OrderStatus>();\n  readonly opened = output<void>();\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-11-1",
+    "principles": [],
+    "files": {
+      "src/app/rooms/room-catalog.ts": "import { HttpClient } from '@angular/common/http';\nimport { Injectable, inject } from '@angular/core';\nimport { Observable } from 'rxjs';\n\nexport interface Room {\n  id: string;\n  name: string;\n  nightlyRate: number;\n}\n\nexport abstract class RoomCatalog {\n  abstract findAvailable(city: string): Observable<Room[]>;\n}\n\n@Injectable()\nexport class HttpRoomCatalog extends RoomCatalog {\n  private readonly http = inject(HttpClient);\n\n  findAvailable(city: string): Observable<Room[]> {\n    return this.http.get<Room[]>('/api/rooms', { params: { city } });\n  }\n}\n",
+      "src/app/rooms/room-list.component.ts": "import { AsyncPipe, CurrencyPipe } from '@angular/common';\nimport { Component, inject, input } from '@angular/core';\nimport { toObservable } from '@angular/core/rxjs-interop';\nimport { switchMap } from 'rxjs';\nimport { RoomCatalog } from './room-catalog';\n\n@Component({\n  selector: 'app-room-list',\n  standalone: true,\n  imports: [AsyncPipe, CurrencyPipe],\n  template: `\n    @for (room of rooms$ | async; track room.id) {\n      <article>{{ room.name }}: {{ room.nightlyRate | currency }}</article>\n    }\n  `,\n})\nexport class RoomListComponent {\n  private readonly catalog = inject(RoomCatalog);\n  readonly city = input.required<string>();\n  protected readonly rooms$ = toObservable(this.city).pipe(\n    switchMap((city) => this.catalog.findAvailable(city)),\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-11-2",
+    "principles": [],
+    "files": {
+      "src/app/timetable/timetable.store.ts": "import { Injectable, computed, signal } from '@angular/core';\n\nexport interface Lesson {\n  readonly id: string;\n  readonly subject: string;\n  readonly room: string;\n  readonly day: number;\n  readonly period: number;\n}\n\n@Injectable({ providedIn: 'root' })\nexport class TimetableStore {\n  private readonly _lessons = signal<readonly Lesson[]>([]);\n\n  readonly lessons = this._lessons.asReadonly();\n  readonly lessonCount = computed(() => this._lessons().length);\n\n  schedule(lesson: Lesson): boolean {\n    if (this._lessons().some((other) => this.clashes(other, lesson))) {\n      return false;\n    }\n    this._lessons.update((current) => [...current, lesson]);\n    return true;\n  }\n\n  cancel(id: string): void {\n    this._lessons.update((current) => current.filter((l) => l.id !== id));\n  }\n\n  private clashes(a: Lesson, b: Lesson): boolean {\n    return a.room === b.room && a.day === b.day && a.period === b.period;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-11-3",
+    "principles": [],
+    "files": {
+      "src/app/pricing/surcharge.ts": "import { InjectionToken } from '@angular/core';\n\nexport interface Rental {\n  readonly dailyRate: number;\n  readonly days: number;\n  readonly driverAge: number;\n  readonly returnsElsewhere: boolean;\n}\n\nexport interface Surcharge {\n  amountFor(rental: Rental): number;\n}\n\nexport const SURCHARGES = new InjectionToken<readonly Surcharge[]>('SURCHARGES');\n\nexport class YoungDriverSurcharge implements Surcharge {\n  amountFor({ driverAge, days }: Rental): number {\n    return driverAge < 25 ? 12 * days : 0;\n  }\n}\n\nexport class OneWaySurcharge implements Surcharge {\n  amountFor({ returnsElsewhere }: Rental): number {\n    return returnsElsewhere ? 60 : 0;\n  }\n}\n",
+      "src/app/pricing/rental-pricing.service.ts": "import { Injectable, Provider, inject } from '@angular/core';\nimport { OneWaySurcharge, Rental, SURCHARGES, YoungDriverSurcharge } from './surcharge';\n\n@Injectable()\nexport class RentalPricingService {\n  private readonly surcharges = inject(SURCHARGES);\n\n  total(rental: Rental): number {\n    const base = rental.dailyRate * rental.days;\n    return this.surcharges.reduce((sum, s) => sum + s.amountFor(rental), base);\n  }\n}\n\nexport const pricingProviders: Provider[] = [\n  RentalPricingService,\n  { provide: SURCHARGES, useClass: YoungDriverSurcharge, multi: true },\n  { provide: SURCHARGES, useClass: OneWaySurcharge, multi: true },\n];\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-11-4",
+    "principles": [],
+    "files": {
+      "src/app/editor/adjustment.ts": "export abstract class Adjustment {\n  apply(source: ImageData): ImageData {\n    const pixels = new Uint8ClampedArray(source.data);\n    for (let i = 0; i < pixels.length; i += 4) {\n      const [r, g, b] = this.mapPixel(pixels[i], pixels[i + 1], pixels[i + 2]);\n      pixels[i] = r;\n      pixels[i + 1] = g;\n      pixels[i + 2] = b;\n    }\n    return new ImageData(pixels, source.width, source.height);\n  }\n\n  protected abstract mapPixel(r: number, g: number, b: number): [number, number, number];\n}\n\nexport class Brightness extends Adjustment {\n  constructor(private readonly offset: number) {\n    super();\n  }\n\n  protected mapPixel(r: number, g: number, b: number): [number, number, number] {\n    return [r + this.offset, g + this.offset, b + this.offset];\n  }\n}\n\nexport class Grayscale extends Adjustment {\n  protected mapPixel(r: number, g: number, b: number): [number, number, number] {\n    const luma = 0.299 * r + 0.587 * g + 0.114 * b;\n    return [luma, luma, luma];\n  }\n}\n",
+      "src/app/editor/photo-canvas.directive.ts": "import { Directive, ElementRef, effect, inject, input } from '@angular/core';\nimport { Adjustment } from './adjustment';\n\n@Directive({ selector: 'canvas[appPhoto]', standalone: true })\nexport class PhotoCanvasDirective {\n  private readonly canvas = inject<ElementRef<HTMLCanvasElement>>(ElementRef).nativeElement;\n  readonly photo = input.required<ImageData>({ alias: 'appPhoto' });\n  readonly adjustments = input<readonly Adjustment[]>([]);\n\n  constructor() {\n    effect(() => {\n      const result = this.adjustments().reduce((image, a) => a.apply(image), this.photo());\n      this.canvas.width = result.width;\n      this.canvas.height = result.height;\n      this.canvas.getContext('2d')?.putImageData(result, 0, 0);\n    });\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-12-0",
+    "principles": [],
+    "files": {
+      "src/loans/loanStatus.ts": "export type LoanStatus =\n  | { kind: 'onLoan'; dueOn: Date }\n  | { kind: 'overdue'; daysLate: number }\n  | { kind: 'returned'; returnedOn: Date };\n\nfunction assertNever(value: never): never {\n  throw new Error(`Unhandled loan status: ${JSON.stringify(value)}`);\n}\n\nexport function describeLoanStatus(status: LoanStatus): string {\n  switch (status.kind) {\n    case 'onLoan':\n      return `Due ${status.dueOn.toLocaleDateString('en-GB')}`;\n    case 'overdue':\n      return status.daysLate === 1 ? '1 day late' : `${status.daysLate} days late`;\n    case 'returned':\n      return `Returned ${status.returnedOn.toLocaleDateString('en-GB')}`;\n    default:\n      return assertNever(status);\n  }\n}\n",
+      "src/loans/LoanList.tsx": "import { describeLoanStatus, type LoanStatus } from './loanStatus';\n\ninterface LoanListItem {\n  id: string;\n  title: string;\n  status: LoanStatus;\n}\n\ninterface LoanListProps {\n  loans: readonly LoanListItem[];\n  onSelect: (loanId: string) => void;\n}\n\nexport function LoanList({ loans, onSelect }: LoanListProps) {\n  if (loans.length === 0) {\n    return <p>You have no loans.</p>;\n  }\n\n  return (\n    <ul>\n      {loans.map((loan) => (\n        <li key={loan.id}>\n          <button type=\"button\" onClick={() => onSelect(loan.id)}>\n            {loan.title}\n          </button>\n          <span>{describeLoanStatus(loan.status)}</span>\n        </li>\n      ))}\n    </ul>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-12-1",
+    "principles": [],
+    "files": {
+      "src/booking/availability.ts": "export interface AvailableRoom {\n  id: string;\n  name: string;\n  nightlyRate: number;\n}\n\nexport interface AvailabilitySource {\n  findRooms(hotelId: string, checkIn: string, checkOut: string): Promise<AvailableRoom[]>;\n}\n\nexport class HttpAvailabilitySource implements AvailabilitySource {\n  constructor(private readonly baseUrl: string) {}\n\n  async findRooms(hotelId: string, checkIn: string, checkOut: string): Promise<AvailableRoom[]> {\n    const query = new URLSearchParams({ checkIn, checkOut });\n    const path = `/hotels/${encodeURIComponent(hotelId)}/rooms?${query}`;\n    const response = await fetch(`${this.baseUrl}${path}`, { cache: 'no-store' });\n    if (!response.ok) {\n      throw new Error(`Availability request failed with ${response.status}`);\n    }\n    return response.json();\n  }\n}\n",
+      "app/hotels/[hotelId]/rooms/page.tsx": "import { HttpAvailabilitySource, type AvailabilitySource } from '@/booking/availability';\nimport { RoomCard } from '@/booking/RoomCard';\nimport { notFound } from 'next/navigation';\n\nconst availability: AvailabilitySource = new HttpAvailabilitySource(\n  process.env.BOOKING_API_URL ?? 'http://localhost:4000',\n);\n\ninterface PageProps {\n  params: Promise<{ hotelId: string }>;\n  searchParams: Promise<{ checkIn?: string; checkOut?: string }>;\n}\n\nexport default async function RoomsPage({ params, searchParams }: PageProps) {\n  const { hotelId } = await params;\n  const { checkIn, checkOut } = await searchParams;\n  if (!checkIn || !checkOut) notFound();\n\n  const rooms = await availability.findRooms(hotelId, checkIn, checkOut);\n\n  return (\n    <main>\n      <h1>Rooms for your stay</h1>\n      {rooms.length === 0 && <p>No rooms are free on these dates.</p>}\n      {rooms.map((room) => (\n        <RoomCard key={room.id} name={room.name} nightlyRate={room.nightlyRate} />\n      ))}\n    </main>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-12-2",
+    "principles": [],
+    "files": {
+      "src/player/usePlaybackQueue.ts": "import { useCallback, useReducer } from 'react';\n\nexport interface Track {\n  id: string;\n  title: string;\n  artist: string;\n}\n\ninterface QueueState {\n  tracks: readonly Track[];\n  position: number;\n}\n\ntype QueueAction = { type: 'enqueued'; track: Track } | { type: 'skipped' };\n\nfunction queueReducer(state: QueueState, action: QueueAction): QueueState {\n  switch (action.type) {\n    case 'enqueued':\n      return { ...state, tracks: [...state.tracks, action.track] };\n    case 'skipped':\n      return { ...state, position: Math.min(state.position + 1, state.tracks.length) };\n  }\n}\n\nexport function usePlaybackQueue(initialTracks: readonly Track[] = []) {\n  const [state, dispatch] = useReducer(queueReducer, { tracks: initialTracks, position: 0 });\n\n  const enqueue = useCallback((track: Track) => dispatch({ type: 'enqueued', track }), []);\n  const skip = useCallback(() => dispatch({ type: 'skipped' }), []);\n\n  return {\n    current: state.tracks[state.position] as Track | undefined,\n    upcoming: state.tracks.slice(state.position + 1),\n    enqueue,\n    skip,\n  };\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-12-3",
+    "principles": [],
+    "files": {
+      "src/components/TextField.tsx": "import { forwardRef, useId, type InputHTMLAttributes } from 'react';\n\ninterface TextFieldProps extends InputHTMLAttributes<HTMLInputElement> {\n  label: string;\n  error?: string;\n}\n\nexport const TextField = forwardRef<HTMLInputElement, TextFieldProps>(\n  function TextField({ label, error, id, ...inputProps }, ref) {\n    const generatedId = useId();\n    const inputId = id ?? generatedId;\n    const errorId = `${inputId}-error`;\n\n    return (\n      <div>\n        <label htmlFor={inputId}>{label}</label>\n        <input\n          aria-describedby={error ? errorId : undefined}\n          {...inputProps}\n          ref={ref}\n          id={inputId}\n          aria-invalid={Boolean(error)}\n        />\n        {error && <p id={errorId} role=\"alert\">{error}</p>}\n      </div>\n    );\n  },\n);\n",
+      "src/rentals/PickupFields.tsx": "import { TextField } from '../components/TextField';\n\ninterface PickupFieldsProps {\n  errors: { location?: string; date?: string };\n}\n\nexport function PickupFields({ errors }: PickupFieldsProps) {\n  return (\n    <fieldset>\n      <legend>Collect your car</legend>\n      <TextField name=\"location\" label=\"Branch\" required error={errors.location} />\n      <TextField name=\"date\" label=\"Date\" type=\"date\" required error={errors.date} />\n    </fieldset>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "blind-12-4",
+    "principles": [],
+    "files": {
+      "src/claims/ClaimErrorBoundary.tsx": "import { Component, type ErrorInfo, type ReactNode } from 'react';\n\ninterface ClaimErrorBoundaryProps {\n  children: ReactNode;\n  renderFallback: (retry: () => void) => ReactNode;\n  onError: (error: Error, componentStack: string) => void;\n}\n\ninterface ClaimErrorBoundaryState {\n  failed: boolean;\n}\n\nexport class ClaimErrorBoundary extends Component<\n  ClaimErrorBoundaryProps,\n  ClaimErrorBoundaryState\n> {\n  state: ClaimErrorBoundaryState = { failed: false };\n\n  static getDerivedStateFromError(): ClaimErrorBoundaryState {\n    return { failed: true };\n  }\n\n  componentDidCatch(error: Error, info: ErrorInfo): void {\n    this.props.onError(error, info.componentStack ?? '');\n  }\n\n  private readonly retry = (): void => {\n    this.setState({ failed: false });\n  };\n\n  render(): ReactNode {\n    return this.state.failed\n      ? this.props.renderFallback(this.retry)\n      : this.props.children;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-0-0",
+    "principles": ["srp"],
+    "files": {
+      "src/clinic/ClinicService.ts": "export interface Appointment {\n  petId: string;\n  vetId: string;\n  startsAt: Date;\n  minutes: number;\n}\n\nexport class ClinicService {\n  private readonly appointments: Appointment[] = [];\n  private readonly vaccineStock = new Map<string, number>();\n\n  constructor(private readonly hourlyRates: ReadonlyMap<string, number>) {}\n\n  book(appointment: Appointment): void {\n    const start = appointment.startsAt.getTime();\n    const end = start + appointment.minutes * 60_000;\n    const clash = this.appointments.some((a) => {\n      const otherStart = a.startsAt.getTime();\n      const otherEnd = otherStart + a.minutes * 60_000;\n      return a.vetId === appointment.vetId && start < otherEnd && otherStart < end;\n    });\n    if (clash) throw new Error('Vet is already booked at that time');\n    this.appointments.push({ ...appointment });\n  }\n\n  receiveVaccines(name: string, doses: number): void {\n    if (doses <= 0) throw new Error('Doses must be positive');\n    this.vaccineStock.set(name, (this.vaccineStock.get(name) ?? 0) + doses);\n  }\n\n  vaccinesToReorder(minimum: number): string[] {\n    return [...this.vaccineStock]\n      .filter(([, doses]) => doses < minimum)\n      .map(([name]) => name);\n  }\n\n  monthlySalary(vetId: string, hours: number): number {\n    const rate = this.hourlyRates.get(vetId);\n    if (rate === undefined) throw new Error(`No rate for vet ${vetId}`);\n    const overtime = Math.max(0, hours - 160);\n    const gross = (hours - overtime) * rate + overtime * rate * 1.5;\n    return gross - gross * 0.22;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-0-1",
+    "principles": ["srp"],
+    "files": {
+      "src/routes/checkIn.ts": "import { Router } from 'express';\nimport type { Database } from '../db/Database';\nimport type { Mailer } from '../mail/Mailer';\n\nexport function createCheckInRouter(db: Database, mailer: Mailer): Router {\n  const router = Router();\n\n  router.post('/check-in', async (req, res, next) => {\n    try {\n      const { reference, lastName } = req.body;\n      if (!/^[A-Z0-9]{6}$/.test(reference ?? '') || !lastName) {\n        return res.status(400).json({ error: 'Invalid booking details' });\n      }\n\n      const [booking] = await db.query(\n        'SELECT id, email, flight_id, departs_at FROM bookings WHERE reference = $1 AND last_name = $2',\n        [reference, lastName],\n      );\n      if (!booking) return res.status(404).json({ error: 'Booking not found' });\n\n      const hoursLeft = (new Date(booking.departs_at).getTime() - Date.now()) / 3_600_000;\n      if (hoursLeft > 24 || hoursLeft < 1) {\n        return res.status(409).json({ error: 'Check-in is not open' });\n      }\n\n      const [seat] = await db.query(\n        'UPDATE seats SET booking_id = $1 WHERE id = (SELECT id FROM seats WHERE flight_id = $2 AND booking_id IS NULL ORDER BY row_no, letter LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING row_no, letter',\n        [booking.id, booking.flight_id],\n      );\n      if (!seat) return res.status(409).json({ error: 'No seats left' });\n\n      const seatLabel = `${seat.row_no}${seat.letter}`;\n      await mailer.send({\n        to: booking.email,\n        subject: `Boarding pass ${reference}`,\n        html: `<h1>You are checked in</h1><p>Seat <strong>${seatLabel}</strong></p>`,\n      });\n      return res.status(201).json({ seat: seatLabel });\n    } catch (err) {\n      return next(err);\n    }\n  });\n\n  return router;\n}\n",
+      "src/db/Database.ts": "export interface Database {\n  query(sql: string, params: unknown[]): Promise<Record<string, any>[]>;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-0-2",
+    "principles": ["srp"],
+    "files": {
+      "src/recipes/shoppingList.ts": "export interface Recipe {\n  title: string;\n  servings: number;\n  ingredientLines: string[];\n}\n\nconst escapeHtml = (value: string): string =>\n  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nexport function buildShoppingList(recipes: Recipe[], guests: number): string {\n  const totals = new Map<string, { name: string; unit: string; amount: number }>();\n\n  for (const recipe of recipes) {\n    for (const line of recipe.ingredientLines) {\n      const match = /^(\\d+(?:\\.\\d+)?)\\s*(g|kg|ml|l)\\s+(.+)$/.exec(line.trim());\n      if (!match) throw new Error(`Cannot read \"${line}\" in ${recipe.title}`);\n\n      let amount = Number(match[1]);\n      let unit = match[2];\n      if (unit === 'kg' || unit === 'l') {\n        amount *= 1000;\n        unit = unit === 'kg' ? 'g' : 'ml';\n      }\n\n      const name = match[3].toLowerCase();\n      const key = `${name}|${unit}`;\n      const previous = totals.get(key)?.amount ?? 0;\n      totals.set(key, { name, unit, amount: previous + (amount * guests) / recipe.servings });\n    }\n  }\n\n  let html = `<h2>Shopping list for ${guests}</h2><ul class=\"shopping-list\">`;\n  for (const { name, unit, amount } of totals.values()) {\n    const cssClass = amount >= 1000 ? 'item item--bulk' : 'item';\n    html += `<li class=\"${cssClass}\">${escapeHtml(name)}: ${Math.ceil(amount)} ${unit}</li>`;\n  }\n  return `${html}</ul>`;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-1-0",
+    "principles": ["ocp", "polymorphism"],
+    "files": {
+      "src/parking/parking-fee.service.ts": "import { Injectable } from '@nestjs/common';\n\nexport interface ParkingStay {\n  vehicleType: string;\n  enteredAt: Date;\n  leftAt: Date;\n}\n\nconst MS_PER_HOUR = 3_600_000;\n\n@Injectable()\nexport class ParkingFeeService {\n  calculateCents(stay: ParkingStay): number {\n    const elapsed = stay.leftAt.getTime() - stay.enteredAt.getTime();\n    const hours = Math.max(1, Math.ceil(elapsed / MS_PER_HOUR));\n\n    switch (stay.vehicleType) {\n      case 'motorcycle':\n        return Math.min(hours * 150, 1200);\n      case 'car':\n        return Math.min(hours * 350, 2800);\n      case 'van':\n        return 200 + Math.min(hours * 450, 3600);\n      case 'electric':\n        return hours <= 2 ? 0 : Math.min((hours - 2) * 350, 2400);\n      default:\n        throw new Error(`No tariff for vehicle type ${stay.vehicleType}`);\n    }\n  }\n}\n",
+      "src/parking/parking.controller.ts": "import { Body, Controller, Post } from '@nestjs/common';\nimport { ParkingFeeService } from './parking-fee.service';\n\ninterface QuoteRequest {\n  vehicleType: string;\n  enteredAt: string;\n  leftAt: string;\n}\n\n@Controller('parking')\nexport class ParkingController {\n  constructor(private readonly fees: ParkingFeeService) {}\n\n  @Post('quotes')\n  quote(@Body() body: QuoteRequest): { amountCents: number } {\n    const amountCents = this.fees.calculateCents({\n      vehicleType: body.vehicleType,\n      enteredAt: new Date(body.enteredAt),\n      leftAt: new Date(body.leftAt),\n    });\n    return { amountCents };\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-1-1",
+    "principles": ["ocp"],
+    "files": {
+      "src/app/jobs/job.model.ts": "export interface Job {\n  id: string;\n  title: string;\n  city: string;\n  remote: boolean;\n  salaryMax: number;\n  contract: 'permanent' | 'temporary' | 'internship';\n}\n\nexport interface JobCriteria {\n  keyword?: string;\n  city?: string;\n  remoteOnly?: boolean;\n  minSalary?: number;\n  contract?: Job['contract'];\n}\n",
+      "src/app/jobs/job-results.component.ts": "import { Component, computed, input } from '@angular/core';\nimport { Job, JobCriteria } from './job.model';\n\n@Component({\n  selector: 'app-job-results',\n  standalone: true,\n  template: `\n    @for (job of visibleJobs(); track job.id) {\n      <article>{{ job.title }} ({{ job.city }})</article>\n    } @empty {\n      <p>No jobs match your search.</p>\n    }\n  `,\n})\nexport class JobResultsComponent {\n  readonly jobs = input.required<readonly Job[]>();\n  readonly criteria = input<JobCriteria>({});\n\n  protected readonly visibleJobs = computed(() =>\n    this.jobs().filter((job) => this.matches(job, this.criteria())),\n  );\n\n  private matches(job: Job, c: JobCriteria): boolean {\n    if (c.keyword && !job.title.toLowerCase().includes(c.keyword.toLowerCase())) return false;\n    if (c.city && job.city !== c.city) return false;\n    if (c.remoteOnly && !job.remote) return false;\n    if (c.minSalary && job.salaryMax < c.minSalary) return false;\n    if (c.contract && job.contract !== c.contract) return false;\n    return true;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-1-2",
+    "principles": ["ocp", "polymorphism"],
+    "files": {
+      "src/tickets/ticket.ts": "export abstract class Ticket {\n  constructor(readonly visitDate: Date) {}\n}\n\nexport class AdmissionTicket extends Ticket {\n  constructor(visitDate: Date, readonly visitorAge: number) {\n    super(visitDate);\n  }\n}\n\nexport class GroupTicket extends Ticket {\n  constructor(visitDate: Date, readonly groupSize: number) {\n    super(visitDate);\n  }\n}\n\nexport class ExhibitionTicket extends Ticket {\n  constructor(visitDate: Date, readonly surchargeCents: number) {\n    super(visitDate);\n  }\n}\n",
+      "src/tickets/ticket-order.ts": "import { AdmissionTicket, ExhibitionTicket, GroupTicket, Ticket } from './ticket';\n\nconst BASE_CENTS = 1800;\n\nexport class TicketOrder {\n  private readonly tickets: Ticket[] = [];\n\n  add(ticket: Ticket): void {\n    this.tickets.push(ticket);\n  }\n\n  totalCents(): number {\n    return this.tickets.reduce((sum, ticket) => sum + this.priceOf(ticket), 0);\n  }\n\n  private priceOf(ticket: Ticket): number {\n    if (ticket instanceof AdmissionTicket) {\n      return ticket.visitorAge < 18 ? 0 : BASE_CENTS;\n    }\n    if (ticket instanceof GroupTicket) {\n      return Math.round(ticket.groupSize * BASE_CENTS * 0.8);\n    }\n    if (ticket instanceof ExhibitionTicket) {\n      return BASE_CENTS + ticket.surchargeCents;\n    }\n    throw new Error('Unsupported ticket');\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-2-0",
+    "principles": ["lsp", "inheritance"],
+    "files": {
+      "src/app/discussion/discussion.service.ts": "import { HttpClient } from '@angular/common/http';\nimport { Injectable, inject } from '@angular/core';\nimport { Observable } from 'rxjs';\n\nexport interface Post {\n  id: string;\n  author: string;\n  body: string;\n}\n\n@Injectable({ providedIn: 'root' })\nexport class DiscussionService {\n  protected readonly http = inject(HttpClient);\n  protected readonly baseUrl: string = '/api/discussions';\n\n  list(courseId: string): Observable<Post[]> {\n    return this.http.get<Post[]>(`${this.baseUrl}/${courseId}/posts`);\n  }\n\n  reply(courseId: string, body: string): Observable<Post> {\n    return this.http.post<Post>(`${this.baseUrl}/${courseId}/posts`, { body });\n  }\n}\n",
+      "src/app/discussion/archived-discussion.service.ts": "import { Injectable } from '@angular/core';\nimport { Observable } from 'rxjs';\nimport { DiscussionService, Post } from './discussion.service';\n\n@Injectable({ providedIn: 'root' })\nexport class ArchivedDiscussionService extends DiscussionService {\n  protected override readonly baseUrl = '/api/archive/discussions';\n\n  override reply(_courseId: string, _body: string): Observable<Post> {\n    throw new Error('Replies are closed for this course');\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-2-1",
+    "principles": ["lsp"],
+    "files": {
+      "src/components/ActionButton.tsx": "import type { ButtonHTMLAttributes } from 'react';\n\nexport interface ActionButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {\n  tone?: 'primary' | 'quiet';\n}\n\nexport function ActionButton({\n  tone = 'primary',\n  className = '',\n  disabled,\n  children,\n  ...rest\n}: ActionButtonProps) {\n  const classes = ['action', `action--${tone}`, disabled ? 'action--muted' : '', className];\n  return (\n    <button {...rest} className={classes.filter(Boolean).join(' ')}>\n      {children}\n    </button>\n  );\n}\n",
+      "src/components/FinishWorkout.tsx": "import { useState } from 'react';\nimport { ActionButton } from './ActionButton';\n\ninterface FinishWorkoutProps {\n  setCount: number;\n  onFinish: () => Promise<void>;\n}\n\nexport function FinishWorkout({ setCount, onFinish }: FinishWorkoutProps) {\n  const [saving, setSaving] = useState(false);\n\n  async function handleFinish() {\n    setSaving(true);\n    try {\n      await onFinish();\n    } finally {\n      setSaving(false);\n    }\n  }\n\n  return (\n    <ActionButton type=\"button\" disabled={saving || setCount === 0} onClick={handleFinish}>\n      {saving ? 'Saving…' : 'Finish workout'}\n    </ActionButton>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-2-2",
+    "principles": ["lsp"],
+    "files": {
+      "src/artifacts/artifact-store.ts": "export interface ArtifactStore {\n  /** Resolves once the artifact can be read back with `load`. */\n  save(key: string, data: Uint8Array): Promise<void>;\n  /** Resolves to undefined when no artifact was saved under the key. */\n  load(key: string): Promise<Uint8Array | undefined>;\n}\n\nexport async function promoteArtifact(\n  store: ArtifactStore,\n  buildId: string,\n  data: Uint8Array,\n): Promise<number> {\n  const key = `${buildId}/release.tar`;\n  await store.save(key, data);\n  const stored = await store.load(key);\n  if (!stored) throw new Error(`Artifact ${key} is missing`);\n  return stored.byteLength;\n}\n",
+      "src/artifacts/batching-artifact-store.ts": "import type { ArtifactStore } from './artifact-store';\n\nexport class BatchingArtifactStore implements ArtifactStore {\n  private pending = new Map<string, Uint8Array>();\n\n  constructor(\n    private readonly target: ArtifactStore,\n    private readonly batchSize = 20,\n  ) {}\n\n  async save(key: string, data: Uint8Array): Promise<void> {\n    this.pending.set(key, data);\n    if (this.pending.size >= this.batchSize) await this.flush();\n  }\n\n  load(key: string): Promise<Uint8Array | undefined> {\n    return this.target.load(key);\n  }\n\n  async flush(): Promise<void> {\n    const batch = [...this.pending];\n    this.pending = new Map();\n    await Promise.all(batch.map(([key, data]) => this.target.save(key, data)));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-3-0",
+    "principles": ["isp"],
+    "files": {
+      "src/chat/types.ts": "export interface ChatMember {\n  id: string;\n  displayName: string;\n  avatarUrl: string | null;\n  email: string;\n  timeZone: string;\n  lastReadMessageId: string | null;\n  mutedChannelIds: string[];\n  notificationLevel: 'all' | 'mentions' | 'none';\n}\n",
+      "src/chat/MemberAvatar.tsx": "import type { ChatMember } from './types';\n\ninterface MemberAvatarProps {\n  member: ChatMember;\n  size?: number;\n}\n\nexport function MemberAvatar({ member, size = 32 }: MemberAvatarProps) {\n  if (member.avatarUrl) {\n    return <img src={member.avatarUrl} alt={member.displayName} width={size} height={size} />;\n  }\n  return <span aria-label={member.displayName}>{member.displayName.charAt(0).toUpperCase()}</span>;\n}\n\nexport function GuestInvite({ guestName }: { guestName: string }) {\n  const guest: ChatMember = {\n    id: '',\n    displayName: guestName,\n    avatarUrl: null,\n    email: '',\n    timeZone: 'UTC',\n    lastReadMessageId: null,\n    mutedChannelIds: [],\n    notificationLevel: 'none',\n  };\n  return (\n    <p>\n      <MemberAvatar member={guest} size={24} /> {guestName} has been invited\n    </p>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-3-1",
+    "principles": ["isp", "lsp"],
+    "files": {
+      "src/listings/ListingChannel.ts": "export interface Listing {\n  id: string;\n  address: string;\n  price: number;\n}\n\nexport interface ListingChannel {\n  publish(listing: Listing): Promise<void>;\n  updatePrice(listingId: string, price: number): Promise<void>;\n  fetchEnquiries(listingId: string): Promise<string[]>;\n}\n",
+      "src/listings/channels.ts": "import type { Listing, ListingChannel } from './ListingChannel';\n\nexport class PortalChannel implements ListingChannel {\n  constructor(private readonly baseUrl: string) {}\n\n  async publish(listing: Listing): Promise<void> {\n    await this.send('/listings', 'POST', listing);\n  }\n\n  async updatePrice(listingId: string, price: number): Promise<void> {\n    await this.send(`/listings/${listingId}`, 'PATCH', { price });\n  }\n\n  async fetchEnquiries(listingId: string): Promise<string[]> {\n    const response = await this.send(`/listings/${listingId}/enquiries`, 'GET');\n    return (await response.json()) as string[];\n  }\n\n  private async send(path: string, method: string, body?: unknown): Promise<Response> {\n    const headers = { 'Content-Type': 'application/json' };\n    const response = await fetch(this.baseUrl + path, { method, headers, body: JSON.stringify(body) });\n    if (!response.ok) throw new Error(`Portal responded with ${response.status}`);\n    return response;\n  }\n}\n\nexport class NewspaperChannel implements ListingChannel {\n  constructor(private readonly submitAdvert: (copy: string) => Promise<void>) {}\n\n  async publish(listing: Listing): Promise<void> {\n    await this.submitAdvert(`${listing.address}, offers over ${listing.price}`);\n  }\n\n  async updatePrice(): Promise<void> {\n    throw new Error('Printed adverts cannot be changed');\n  }\n\n  async fetchEnquiries(): Promise<string[]> {\n    throw new Error('Enquiries are not available for printed adverts');\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-3-2",
+    "principles": ["isp"],
+    "files": {
+      "src/helpdesk/ticketStore.ts": "export interface Ticket {\n  id: string;\n  subject: string;\n  status: 'open' | 'closed';\n  dueAt: Date;\n}\n\nexport interface TicketStore {\n  findById(id: string): Promise<Ticket | null>;\n  listOpen(): Promise<Ticket[]>;\n  create(subject: string, dueAt: Date): Promise<Ticket>;\n  close(id: string): Promise<void>;\n  assign(id: string, agentId: string): Promise<void>;\n  merge(sourceId: string, targetId: string): Promise<void>;\n  purgeClosedBefore(date: Date): Promise<number>;\n  rebuildSearchIndex(): Promise<void>;\n}\n",
+      "src/helpdesk/ticketTasks.ts": "import type { Ticket, TicketStore } from './ticketStore';\n\nexport async function findOverdueTickets(store: TicketStore, now: Date): Promise<Ticket[]> {\n  const open = await store.listOpen();\n  return open\n    .filter((ticket) => ticket.dueAt < now)\n    .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());\n}\n\nexport async function getTicketSubject(store: TicketStore, id: string): Promise<string> {\n  const ticket = await store.findById(id);\n  return ticket ? ticket.subject : 'Unknown ticket';\n}\n\nexport async function runRetention(store: TicketStore, now: Date, days: number): Promise<number> {\n  const cutoff = new Date(now);\n  cutoff.setDate(cutoff.getDate() - days);\n  return store.purgeClosedBefore(cutoff);\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-4-0",
+    "principles": ["dip"],
+    "files": {
+      "src/planning/ShoppingListPlanner.ts": "import { SqliteRecipeStore } from '../storage/SqliteRecipeStore';\n\nexport interface ShoppingItem {\n  ingredient: string;\n  unit: string;\n  quantity: number;\n}\n\nexport interface PlannedMeal {\n  recipeId: string;\n  servings: number;\n}\n\nexport class ShoppingListPlanner {\n  private readonly recipes = new SqliteRecipeStore('./data/recipes.db');\n\n  plan(meals: readonly PlannedMeal[]): ShoppingItem[] {\n    const totals = new Map<string, ShoppingItem>();\n\n    for (const meal of meals) {\n      const recipe = this.recipes.findById(meal.recipeId);\n      if (!recipe) {\n        throw new Error(`Unknown recipe: ${meal.recipeId}`);\n      }\n\n      const scale = meal.servings / recipe.servings;\n      for (const { name, unit, quantity } of recipe.ingredients) {\n        const key = `${name}|${unit}`;\n        const previous = totals.get(key)?.quantity ?? 0;\n        totals.set(key, { ingredient: name, unit, quantity: previous + quantity * scale });\n      }\n    }\n\n    return [...totals.values()].sort((a, b) => a.ingredient.localeCompare(b.ingredient));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-4-1",
+    "principles": ["dip"],
+    "files": {
+      "src/checkin/checkInService.ts": "import { sabreClient } from '../infrastructure/sabreClient';\nimport { CheckInRejected } from './CheckInRejected';\n\nconst OPENS_HOURS_BEFORE = 24;\nconst CLOSES_HOURS_BEFORE = 1;\n\nexport interface CheckInResult {\n  bookingReference: string;\n  seat: string;\n}\n\nexport async function checkInPassenger(\n  bookingReference: string,\n  lastName: string,\n  now: Date,\n): Promise<CheckInResult> {\n  const booking = await sabreClient.fetchBooking(bookingReference);\n  if (!booking || booking.lastName.toLowerCase() !== lastName.toLowerCase()) {\n    throw new CheckInRejected('Booking not found');\n  }\n\n  const hoursLeft = (booking.departsAt.getTime() - now.getTime()) / 3_600_000;\n  if (hoursLeft > OPENS_HOURS_BEFORE || hoursLeft < CLOSES_HOURS_BEFORE) {\n    throw new CheckInRejected('Check-in is not open for this flight');\n  }\n\n  const seat = booking.seat ?? (await sabreClient.assignSeat(bookingReference));\n  await sabreClient.markCheckedIn(bookingReference, seat);\n  return { bookingReference, seat };\n}\n",
+      "src/checkin/checkInRouter.ts": "import { Router } from 'express';\nimport { checkInPassenger } from './checkInService';\n\nexport const checkInRouter = Router();\n\ncheckInRouter.post('/bookings/:reference/check-in', async (req, res, next) => {\n  try {\n    const lastName = String(req.body.lastName ?? '');\n    res.status(201).json(await checkInPassenger(req.params.reference, lastName, new Date()));\n  } catch (error) {\n    next(error);\n  }\n});\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-4-2",
+    "principles": ["dip", "abstraction"],
+    "files": {
+      "src/reminders/ReminderSender.ts": "import type {\n  MessageInstance,\n  MessageListInstanceCreateOptions,\n} from 'twilio/lib/rest/api/v2010/account/message';\n\nexport interface ReminderSender {\n  send(options: MessageListInstanceCreateOptions): Promise<MessageInstance>;\n}\n",
+      "src/reminders/sendVaccinationReminders.ts": "import type { ReminderSender } from './ReminderSender';\n\nexport interface VaccinationDue {\n  petName: string;\n  vaccine: string;\n  dueOn: Date;\n  ownerPhone: string;\n}\n\nconst DAY_MS = 86_400_000;\n\nexport async function sendVaccinationReminders(\n  vaccinations: readonly VaccinationDue[],\n  sender: ReminderSender,\n  messagingServiceSid: string,\n  today: Date,\n): Promise<string[]> {\n  const unreached: string[] = [];\n\n  for (const { petName, vaccine, dueOn, ownerPhone } of vaccinations) {\n    const daysLeft = Math.ceil((dueOn.getTime() - today.getTime()) / DAY_MS);\n    if (daysLeft < 0 || daysLeft > 14) continue;\n\n    const message = await sender.send({\n      to: ownerPhone,\n      messagingServiceSid,\n      body: `${petName} is due for a ${vaccine} vaccination in ${daysLeft} day(s).`,\n    });\n    if (message.status === 'failed' || message.errorCode === 21610) {\n      unreached.push(petName);\n    }\n  }\n\n  return unreached;\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-5-0",
+    "principles": ["encapsulation"],
+    "files": {
+      "src/applications/job-application.ts": "export type ApplicationStatus = 'submitted' | 'interviewing' | 'offered' | 'rejected';\n\nexport class JobApplication {\n  status: ApplicationStatus = 'submitted';\n  offeredAt: Date | null = null;\n  rejectionReason: string | null = null;\n\n  constructor(\n    readonly id: string,\n    readonly jobId: string,\n    readonly candidateEmail: string,\n  ) {}\n}\n",
+      "src/applications/applications.service.ts": "import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';\nimport { JobApplication } from './job-application';\nimport { ApplicationsRepository } from './applications.repository';\n\n@Injectable()\nexport class ApplicationsService {\n  constructor(private readonly applications: ApplicationsRepository) {}\n\n  async makeOffer(id: string): Promise<JobApplication> {\n    const application = await this.load(id);\n    if (application.status !== 'interviewing') {\n      throw new ConflictException('Only interviewed candidates can receive an offer');\n    }\n    application.status = 'offered';\n    application.offeredAt = new Date();\n    return this.applications.save(application);\n  }\n\n  async reject(id: string, reason: string): Promise<JobApplication> {\n    const application = await this.load(id);\n    application.status = 'rejected';\n    application.rejectionReason = reason;\n    return this.applications.save(application);\n  }\n\n  private async load(id: string): Promise<JobApplication> {\n    const application = await this.applications.findById(id);\n    if (!application) throw new NotFoundException(`Application ${id} not found`);\n    return application;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-5-1",
+    "principles": ["encapsulation"],
+    "files": {
+      "src/app/tickets/ticket-basket.service.ts": "import { Injectable } from '@angular/core';\nimport { BehaviorSubject, map } from 'rxjs';\n\nexport interface TicketLine {\n  exhibition: string;\n  quantity: number;\n  unitPrice: number;\n}\n\n@Injectable({ providedIn: 'root' })\nexport class TicketBasketService {\n  readonly lines$ = new BehaviorSubject<TicketLine[]>([]);\n  readonly total$ = this.lines$.pipe(\n    map(lines => lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0)),\n  );\n\n  add(line: TicketLine): void {\n    if (line.quantity < 1 || line.quantity > 10) {\n      throw new RangeError('Between 1 and 10 tickets per exhibition');\n    }\n    this.lines$.next([...this.lines$.value, line]);\n  }\n}\n",
+      "src/app/tickets/basket-summary.component.ts": "import { Component, inject } from '@angular/core';\nimport { AsyncPipe, CurrencyPipe } from '@angular/common';\nimport { TicketBasketService } from './ticket-basket.service';\n\n@Component({\n  selector: 'app-basket-summary',\n  standalone: true,\n  imports: [AsyncPipe, CurrencyPipe],\n  template: `\n    @for (line of basket.lines$ | async; track line.exhibition) {\n      <p>{{ line.exhibition }} x {{ line.quantity }}</p>\n      <button (click)=\"addOne(line.exhibition)\">+</button>\n    }\n    <strong>{{ basket.total$ | async | currency: 'EUR' }}</strong>\n  `,\n})\nexport class BasketSummaryComponent {\n  readonly basket = inject(TicketBasketService);\n\n  addOne(exhibition: string): void {\n    const lines = this.basket.lines$.value.map(l =>\n      l.exhibition === exhibition ? { ...l, quantity: l.quantity + 1 } : l,\n    );\n    this.basket.lines$.next(lines);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-5-2",
+    "principles": ["encapsulation"],
+    "files": {
+      "src/garage/garage-level.ts": "export class GarageLevel {\n  private readonly parked = new Map<string, Date>();\n\n  constructor(\n    readonly name: string,\n    private readonly capacity: number,\n  ) {}\n\n  enter(plate: string, at: Date): void {\n    if (this.parked.has(plate)) {\n      throw new Error(`${plate} is already on level ${this.name}`);\n    }\n    if (this.parked.size >= this.capacity) {\n      throw new Error(`Level ${this.name} is full`);\n    }\n    this.parked.set(plate, at);\n  }\n\n  leave(plate: string, at: Date): number {\n    const enteredAt = this.parked.get(plate);\n    if (!enteredAt) {\n      throw new Error(`${plate} is not on level ${this.name}`);\n    }\n    this.parked.delete(plate);\n    return Math.ceil((at.getTime() - enteredAt.getTime()) / 60_000);\n  }\n\n  get freeSpaces(): number {\n    return this.capacity - this.parked.size;\n  }\n\n  getParkedVehicles(): Map<string, Date> {\n    return this.parked;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-6-0",
+    "principles": ["abstraction", "encapsulation"],
+    "files": {
+      "src/app/runs/run-history.service.ts": "import { HttpClient } from '@angular/common/http';\nimport { Injectable, inject } from '@angular/core';\nimport { Observable } from 'rxjs';\n\n@Injectable({ providedIn: 'root' })\nexport class RunHistoryService {\n  private readonly http = inject(HttpClient);\n\n  getWeek(isoWeek: string): Observable<number[][]> {\n    return this.http.get<number[][]>('/api/runs', { params: { week: isoWeek } });\n  }\n}\n",
+      "src/app/runs/weekly-runs.component.ts": "import { AsyncPipe, DatePipe, DecimalPipe } from '@angular/common';\nimport { Component, inject } from '@angular/core';\nimport { RunHistoryService } from './run-history.service';\n\n@Component({\n  selector: 'app-weekly-runs',\n  standalone: true,\n  imports: [AsyncPipe, DatePipe, DecimalPipe],\n  template: `\n    @for (run of runs$ | async; track run[0]) {\n      <article [class.hard]=\"run[4] > 165\">\n        <h3>{{ run[1] * 1000 | date: 'EEE d MMM' }}</h3>\n        <p>{{ run[2] / 1000 | number: '1.1-2' }} km</p>\n        <p>{{ pace(run) }} /km</p>\n        @if (run[5] === 2) {\n          <span>Treadmill</span>\n        }\n      </article>\n    }\n  `,\n})\nexport class WeeklyRunsComponent {\n  readonly runs$ = inject(RunHistoryService).getWeek('2025-W14');\n\n  pace(run: number[]): string {\n    if (run[2] === 0) return '--';\n    const total = Math.round(run[3] / (run[2] / 1000));\n    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-6-1",
+    "principles": ["abstraction", "encapsulation", "dip"],
+    "files": {
+      "src/courses/useCourseSearch.ts": "import { useEffect, useState } from 'react';\nimport axios, { AxiosResponse } from 'axios';\nimport type { SearchResponse } from '@elastic/elasticsearch/lib/api/types';\n\nexport interface CourseDocument {\n  title_txt: string;\n  instructor_kw: string;\n  price_cents_l: number;\n}\n\nexport function useCourseSearch(term: string) {\n  const [response, setResponse] = useState<AxiosResponse<SearchResponse<CourseDocument>>>();\n\n  useEffect(() => {\n    const controller = new AbortController();\n    axios\n      .get('/api/courses/_search', { params: { q: term }, signal: controller.signal, validateStatus: () => true })\n      .then(setResponse)\n      .catch((error) => {\n        if (!axios.isCancel(error)) console.error(error);\n      });\n    return () => controller.abort();\n  }, [term]);\n\n  return response;\n}\n",
+      "src/courses/CourseResults.tsx": "import { useCourseSearch } from './useCourseSearch';\n\nexport function CourseResults({ term }: { term: string }) {\n  const response = useCourseSearch(term);\n\n  if (!response) return <p>Searching…</p>;\n  if (response.status === 429) return <p>Try again in {response.headers['retry-after']}s</p>;\n  if (response.status !== 200 || response.data.timed_out) return <p>Search is unavailable.</p>;\n\n  return (\n    <ul>\n      {response.data.hits.hits.map((hit) => (\n        <li key={hit._id}>\n          <a href={`/courses/${hit._id}`}>{hit._source?.title_txt}</a>\n          <span>{hit._source?.instructor_kw}</span>\n          <span>${((hit._source?.price_cents_l ?? 0) / 100).toFixed(2)}</span>\n        </li>\n      ))}\n    </ul>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-6-2",
+    "principles": ["abstraction", "encapsulation"],
+    "files": {
+      "src/agents/BuildAgent.ts": "export interface BuildAgent {\n  openChannel(): Promise<number>;\n  authenticate(channel: number, token: string): Promise<void>;\n  allocateWorkspace(channel: number, sizeMb: number): Promise<string>;\n  writeChunk(channel: number, path: string, chunk: Uint8Array, offset: number): Promise<void>;\n  exec(channel: number, cwd: string, command: string): Promise<number>;\n  pollExitCode(channel: number, pid: number): Promise<number | null>;\n  releaseWorkspace(channel: number, path: string): Promise<void>;\n  closeChannel(channel: number): Promise<void>;\n}\n",
+      "src/dispatch/BuildDispatcher.ts": "import { setTimeout as sleep } from 'node:timers/promises';\nimport type { BuildAgent } from '../agents/BuildAgent';\n\nexport interface BuildJob {\n  token: string;\n  source: Uint8Array;\n  command: string;\n}\n\nexport class BuildDispatcher {\n  constructor(private readonly agent: BuildAgent) {}\n\n  async dispatch(job: BuildJob): Promise<'passed' | 'failed'> {\n    const channel = await this.agent.openChannel();\n    try {\n      await this.agent.authenticate(channel, job.token);\n      const dir = await this.agent.allocateWorkspace(channel, 2048);\n      try {\n        for (let offset = 0; offset < job.source.length; offset += 65536) {\n          const chunk = job.source.subarray(offset, offset + 65536);\n          await this.agent.writeChunk(channel, `${dir}/src.tar`, chunk, offset);\n        }\n        const pid = await this.agent.exec(channel, dir, `tar xf src.tar && ${job.command}`);\n        let code = await this.agent.pollExitCode(channel, pid);\n        while (code === null) {\n          await sleep(500);\n          code = await this.agent.pollExitCode(channel, pid);\n        }\n        return code === 0 ? 'passed' : 'failed';\n      } finally {\n        await this.agent.releaseWorkspace(channel, dir);\n      }\n    } finally {\n      await this.agent.closeChannel(channel);\n    }\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-7-0",
+    "principles": ["inheritance"],
+    "files": {
+      "src/components/ListingCard.tsx": "import React from 'react';\n\nexport interface Listing {\n  id: string;\n  address: string;\n  price: number;\n  agentName: string;\n  openHouseAt?: string;\n}\n\nexport class ListingCard extends React.Component<{ listing: Listing }> {\n  renderBanner(): React.ReactNode {\n    return null;\n  }\n\n  renderFooter(): React.ReactNode {\n    return <small>Listed by {this.props.listing.agentName}</small>;\n  }\n\n  render() {\n    const { address, price } = this.props.listing;\n    return (\n      <article className=\"listing-card\">\n        {this.renderBanner()}\n        <h3>{address}</h3>\n        <p>${price.toLocaleString('en-US')}</p>\n        {this.renderFooter()}\n      </article>\n    );\n  }\n}\n",
+      "src/components/ListingCardVariants.tsx": "import React from 'react';\nimport { ListingCard } from './ListingCard';\n\nexport class FeaturedListingCard extends ListingCard {\n  override renderBanner() {\n    return <span className=\"banner\">Featured</span>;\n  }\n}\n\nexport class OpenHouseListingCard extends ListingCard {\n  override renderFooter() {\n    return <time>Open house: {this.props.listing.openHouseAt}</time>;\n  }\n}\n\nexport class FeaturedOpenHouseListingCard extends FeaturedListingCard {\n  override renderFooter() {\n    return <time>Open house: {this.props.listing.openHouseAt}</time>;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-7-1",
+    "principles": ["inheritance", "encapsulation"],
+    "files": {
+      "src/support/TicketQueue.ts": "export interface Ticket {\n  id: string;\n  subject: string;\n  priority: number;\n}\n\nexport class TicketQueue extends Array<Ticket> {\n  enqueue(ticket: Ticket): void {\n    const index = this.findIndex((queued) => queued.priority < ticket.priority);\n    if (index === -1) {\n      this.push(ticket);\n    } else {\n      this.splice(index, 0, ticket);\n    }\n  }\n\n  takeNext(): Ticket | undefined {\n    return this.shift();\n  }\n}\n",
+      "src/support/TicketDesk.ts": "import { Ticket, TicketQueue } from './TicketQueue';\n\nexport class TicketDesk {\n  constructor(private readonly queue: TicketQueue) {}\n\n  submit(ticket: Ticket): void {\n    this.queue.enqueue(ticket);\n  }\n\n  reopen(ticket: Ticket): void {\n    this.queue.push({ ...ticket, subject: `Re: ${ticket.subject}` });\n  }\n\n  assignNext(): Ticket | undefined {\n    return this.queue.takeNext();\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-7-2",
+    "principles": ["inheritance"],
+    "files": {
+      "src/chat/types.ts": "export interface Member {\n  memberId: string;\n  displayName: string;\n  avatarUrl: string;\n  email: string;\n  lastSeenAt: Date;\n}\n\nexport interface ChatMessage extends Member {\n  messageId: string;\n  roomId: string;\n  body: string;\n  sentAt: Date;\n}\n",
+      "src/chat/messages.ts": "import type { ChatMessage, Member } from './types';\n\nexport function createMessage(\n  sender: Member,\n  roomId: string,\n  body: string,\n): ChatMessage {\n  return {\n    ...sender,\n    messageId: crypto.randomUUID(),\n    roomId,\n    body: body.trim(),\n    sentAt: new Date(),\n  };\n}\n\nexport function formatMessage(message: ChatMessage): string {\n  const time = message.sentAt.toLocaleTimeString('en-US');\n  return `[${time}] ${message.displayName}: ${message.body}`;\n}\n\nexport function messagesFrom(\n  history: readonly ChatMessage[],\n  member: Member,\n): ChatMessage[] {\n  return history.filter((message) => message.memberId === member.memberId);\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-8-0",
+    "principles": ["polymorphism", "ocp"],
+    "files": {
+      "src/checkin/baggage.ts": "export abstract class BaggageItem {\n  constructor(readonly tag: string, readonly weightKg: number) {}\n}\n\nexport class Suitcase extends BaggageItem {}\n\nexport class SkiBag extends BaggageItem {\n  constructor(tag: string, weightKg: number, readonly pairs: number) {\n    super(tag, weightKg);\n  }\n}\n\nexport class PetCrate extends BaggageItem {\n  constructor(tag: string, weightKg: number, readonly heated: boolean) {\n    super(tag, weightKg);\n  }\n}\n",
+      "src/checkin/baggage-fee-calculator.ts": "import { BaggageItem, PetCrate, SkiBag, Suitcase } from './baggage';\n\nexport class BaggageFeeCalculator {\n  total(items: readonly BaggageItem[]): number {\n    return items.reduce((sum, item) => sum + this.feeFor(item), 0);\n  }\n\n  private feeFor(item: BaggageItem): number {\n    if (item instanceof Suitcase) {\n      return item.weightKg > 23 ? 60 : 25;\n    }\n    if (item instanceof SkiBag) {\n      return 40 + Math.max(0, item.pairs - 1) * 15;\n    }\n    if (item instanceof PetCrate) {\n      return item.heated ? 140 : 110;\n    }\n    throw new Error(`No fee available for bag ${item.tag}`);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-8-1",
+    "principles": ["polymorphism", "ocp", "abstraction"],
+    "files": {
+      "src/reminders/reminder.service.ts": "import { Injectable } from '@nestjs/common';\nimport { EmailClient } from '../messaging/email.client';\nimport { PushClient } from '../messaging/push.client';\nimport { SmsClient } from '../messaging/sms.client';\n\nexport interface Reminder {\n  petName: string;\n  startsAt: Date;\n  channel: 'email' | 'sms' | 'push';\n  address: string;\n}\n\n@Injectable()\nexport class ReminderService {\n  constructor(\n    private readonly email: EmailClient,\n    private readonly sms: SmsClient,\n    private readonly push: PushClient,\n  ) {}\n\n  async remind(reminder: Reminder): Promise<void> {\n    const text = `${reminder.petName} has a visit on ${reminder.startsAt.toDateString()}`;\n\n    if (reminder.channel === 'email') {\n      await this.email.sendMail(reminder.address, 'Upcoming visit', text);\n    } else if (reminder.channel === 'sms') {\n      await this.sms.dispatchText({ phone: reminder.address, body: text });\n    } else {\n      await this.push.publish(reminder.address, { title: 'Upcoming visit', text });\n    }\n  }\n}\n",
+      "src/reminders/reminder.module.ts": "import { Module } from '@nestjs/common';\nimport { MessagingModule } from '../messaging/messaging.module';\nimport { ReminderService } from './reminder.service';\n\n@Module({\n  imports: [MessagingModule],\n  providers: [ReminderService],\n  exports: [ReminderService],\n})\nexport class ReminderModule {}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-8-2",
+    "principles": ["polymorphism", "ocp"],
+    "files": {
+      "src/recipes/recipe-step.ts": "export type StepKind = 'bake' | 'simmer' | 'rest';\n\nexport class RecipeStep {\n  constructor(\n    private readonly kind: StepKind,\n    private readonly minutes: number,\n    private readonly celsius = 0,\n  ) {}\n\n  describe(): string {\n    switch (this.kind) {\n      case 'bake':\n        return `Bake at ${this.celsius}°C for ${this.minutes} min`;\n      case 'simmer':\n        return `Simmer gently for ${this.minutes} min`;\n      case 'rest':\n        return `Leave to rest for ${this.minutes} min`;\n    }\n  }\n\n  totalMinutes(): number {\n    switch (this.kind) {\n      case 'bake':\n        return this.minutes + Math.ceil(this.celsius / 20);\n      case 'simmer':\n        return this.minutes + 5;\n      case 'rest':\n        return this.minutes;\n    }\n  }\n\n  activeMinutes(): number {\n    switch (this.kind) {\n      case 'bake':\n        return 2;\n      case 'simmer':\n        return Math.ceil(this.minutes / 4);\n      case 'rest':\n        return 0;\n    }\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-9-0",
+    "principles": [],
+    "files": {
+      "src/clinic/dosage.ts": "export type Species = 'dog' | 'cat' | 'rabbit';\n\nexport interface Patient {\n  readonly name: string;\n  readonly species: Species;\n  readonly weightKg: number;\n}\n\nexport abstract class Medication {\n  constructor(readonly label: string, private readonly maxDoseMg: number) {}\n\n  /** Returns the dose in milligrams, or null when the species must not receive it. */\n  doseFor(patient: Patient): number | null {\n    const perKg = this.mgPerKg(patient.species);\n    if (perKg === null) return null;\n    return Math.min(perKg * patient.weightKg, this.maxDoseMg);\n  }\n\n  protected abstract mgPerKg(species: Species): number | null;\n}\n\nexport class Meloxicam extends Medication {\n  private static readonly RATES: Record<Species, number> = { dog: 0.1, cat: 0.05, rabbit: 0.3 };\n\n  constructor() {\n    super('Meloxicam', 7.5);\n  }\n\n  protected mgPerKg(species: Species): number {\n    return Meloxicam.RATES[species];\n  }\n}\n\nexport class Permethrin extends Medication {\n  constructor() {\n    super('Permethrin', 500);\n  }\n\n  protected mgPerKg(species: Species): number | null {\n    return species === 'dog' ? 20 : null;\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-9-1",
+    "principles": [],
+    "files": {
+      "src/garage/tariffs.ts": "export interface Tariff {\n  feeCents(minutes: number): number;\n}\n\nexport class HourlyTariff implements Tariff {\n  constructor(private readonly centsPerHour: number) {}\n\n  feeCents(minutes: number): number {\n    return Math.ceil(minutes / 60) * this.centsPerHour;\n  }\n}\n\nexport class PermitTariff implements Tariff {\n  feeCents(_minutes: number): number {\n    return 0;\n  }\n}\n\nexport type VehicleKind = 'motorcycle' | 'car' | 'permitHolder';\n\nexport function createTariff(kind: VehicleKind): Tariff {\n  switch (kind) {\n    case 'motorcycle':\n      return new HourlyTariff(150);\n    case 'car':\n      return new HourlyTariff(400);\n    case 'permitHolder':\n      return new PermitTariff();\n  }\n}\n",
+      "src/garage/ParkingStay.ts": "import type { Tariff } from './tariffs';\n\nexport class ParkingStay {\n  constructor(\n    readonly plate: string,\n    private readonly enteredAt: Date,\n    private readonly tariff: Tariff,\n  ) {}\n\n  amountDue(exitedAt: Date): number {\n    const elapsedMs = exitedAt.getTime() - this.enteredAt.getTime();\n    if (elapsedMs < 0) throw new RangeError('Exit time precedes entry time');\n    return this.tariff.feeCents(elapsedMs / 60_000);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-9-2",
+    "principles": [],
+    "files": {
+      "src/recipes/Recipe.ts": "export type Unit = 'g' | 'ml' | 'piece';\n\nexport class Ingredient {\n  constructor(\n    readonly name: string,\n    readonly quantity: number,\n    readonly unit: Unit,\n  ) {\n    if (!(quantity > 0)) throw new RangeError('Quantity must be positive');\n  }\n\n  times(factor: number): Ingredient {\n    return new Ingredient(this.name, this.quantity * factor, this.unit);\n  }\n}\n\nexport class Recipe {\n  private readonly items: readonly Ingredient[];\n\n  constructor(\n    readonly title: string,\n    readonly servings: number,\n    items: readonly Ingredient[],\n  ) {\n    if (!Number.isInteger(servings) || servings < 1) {\n      throw new RangeError('Servings must be a positive whole number');\n    }\n    this.items = [...items];\n  }\n\n  get ingredients(): readonly Ingredient[] {\n    return [...this.items];\n  }\n\n  scaledTo(servings: number): Recipe {\n    const factor = servings / this.servings;\n    return new Recipe(this.title, servings, this.items.map((item) => item.times(factor)));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-9-3",
+    "principles": [],
+    "files": {
+      "src/jobs/SubmitApplication.ts": "export interface Application {\n  readonly jobId: string;\n  readonly candidateEmail: string;\n  readonly coverLetter: string;\n}\n\nexport interface OpenJobs {\n  isOpen(jobId: string): Promise<boolean>;\n}\n\nexport interface ApplicationStore {\n  exists(jobId: string, candidateEmail: string): Promise<boolean>;\n  add(application: Application): Promise<void>;\n}\n\nexport interface ApplicationNotifier {\n  received(application: Application): Promise<void>;\n}\n\nexport type SubmissionResult = 'accepted' | 'job-closed' | 'duplicate';\n\nexport class SubmitApplication {\n  constructor(\n    private readonly jobs: OpenJobs,\n    private readonly applications: ApplicationStore,\n    private readonly notifier: ApplicationNotifier,\n  ) {}\n\n  async execute(application: Application): Promise<SubmissionResult> {\n    const { jobId, candidateEmail } = application;\n    if (!(await this.jobs.isOpen(jobId))) return 'job-closed';\n    if (await this.applications.exists(jobId, candidateEmail)) return 'duplicate';\n\n    await this.applications.add(application);\n    await this.notifier.received(application);\n    return 'accepted';\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-9-4",
+    "principles": [],
+    "files": {
+      "src/checkin/SeatMap.ts": "export class SeatUnavailableError extends Error {\n  constructor(readonly seat: string) {\n    super(`Seat ${seat} is not available`);\n    this.name = 'SeatUnavailableError';\n  }\n}\n\nexport class SeatMap {\n  private readonly seats: ReadonlySet<string>;\n  private readonly passengerBySeat = new Map<string, string>();\n\n  constructor(seats: Iterable<string>) {\n    this.seats = new Set(seats);\n  }\n\n  assign(passengerId: string, seat: string): void {\n    if (!this.seats.has(seat)) throw new SeatUnavailableError(seat);\n\n    const occupant = this.passengerBySeat.get(seat);\n    if (occupant === passengerId) return;\n    if (occupant !== undefined) throw new SeatUnavailableError(seat);\n\n    const previous = this.seatOf(passengerId);\n    if (previous !== undefined) this.passengerBySeat.delete(previous);\n    this.passengerBySeat.set(seat, passengerId);\n  }\n\n  seatOf(passengerId: string): string | undefined {\n    for (const [seat, occupant] of this.passengerBySeat) {\n      if (occupant === passengerId) return seat;\n    }\n    return undefined;\n  }\n\n  available(): string[] {\n    return [...this.seats].filter((seat) => !this.passengerBySeat.has(seat));\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-10-0",
+    "principles": [],
+    "files": {
+      "src/pricing/tariffs.ts": "export interface Tariff {\n  feeInCents(minutesParked: number): number;\n}\n\nexport class HourlyTariff implements Tariff {\n  constructor(private readonly centsPerHour: number) {}\n\n  feeInCents(minutesParked: number): number {\n    return Math.ceil(minutesParked / 60) * this.centsPerHour;\n  }\n}\n\nexport class CappedTariff implements Tariff {\n  constructor(\n    private readonly inner: Tariff,\n    private readonly capInCents: number,\n  ) {}\n\n  feeInCents(minutesParked: number): number {\n    return Math.min(this.inner.feeInCents(minutesParked), this.capInCents);\n  }\n}\n",
+      "src/main.ts": "import express from 'express';\nimport { Pool } from 'pg';\nimport { CappedTariff, HourlyTariff } from './pricing/tariffs';\nimport { PgStayRepository } from './stays/pg-stay-repository';\nimport { ExitQuoteService } from './stays/exit-quote-service';\nimport { stayRoutes } from './stays/stay-routes';\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\nconst stays = new PgStayRepository(pool);\nconst tariff = new CappedTariff(new HourlyTariff(350), 2800);\nconst quotes = new ExitQuoteService(stays, tariff, () => new Date());\n\nconst app = express();\napp.use(express.json());\napp.use('/stays', stayRoutes(quotes));\napp.listen(Number(process.env.PORT ?? 3000));\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-10-1",
+    "principles": [],
+    "files": {
+      "src/enrollment/enrollment.ports.ts": "export interface CourseSeats {\n  courseId: string;\n  remaining: number;\n}\n\nexport abstract class SeatReader {\n  abstract findSeats(courseId: string): Promise<CourseSeats | null>;\n}\n\nexport abstract class EnrollmentWriter {\n  abstract enroll(courseId: string, learnerId: string): Promise<string>;\n}\n",
+      "src/enrollment/enrollment.service.ts": "import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';\nimport { EnrollmentWriter, SeatReader } from './enrollment.ports';\n\n@Injectable()\nexport class EnrollmentService {\n  constructor(\n    private readonly seats: SeatReader,\n    private readonly enrollments: EnrollmentWriter,\n  ) {}\n\n  async enroll(courseId: string, learnerId: string): Promise<{ enrollmentId: string }> {\n    const seats = await this.seats.findSeats(courseId);\n    if (!seats) {\n      throw new NotFoundException(`Course ${courseId} does not exist`);\n    }\n    if (seats.remaining <= 0) {\n      throw new ConflictException(`Course ${courseId} is full`);\n    }\n    const enrollmentId = await this.enrollments.enroll(courseId, learnerId);\n    return { enrollmentId };\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-10-2",
+    "principles": [],
+    "files": {
+      "src/errors/app-error.ts": "export abstract class AppError extends Error {\n  abstract readonly status: number;\n\n  toBody(): Record<string, unknown> {\n    return { message: this.message };\n  }\n}\n\nexport class PostingNotFoundError extends AppError {\n  readonly status = 404;\n\n  constructor(postingId: string) {\n    super(`Job posting ${postingId} was not found`);\n  }\n}\n\nexport class InvalidApplicationError extends AppError {\n  readonly status = 422;\n\n  constructor(private readonly fields: readonly string[]) {\n    super('The application is incomplete');\n  }\n\n  override toBody(): Record<string, unknown> {\n    return { ...super.toBody(), fields: this.fields };\n  }\n}\n",
+      "src/errors/error-handler.ts": "import type { ErrorRequestHandler } from 'express';\nimport { AppError } from './app-error';\n\nexport interface ErrorLog {\n  error(message: string, cause: unknown): void;\n}\n\nexport const errorHandler = (log: ErrorLog): ErrorRequestHandler => (err, req, res, next) => {\n  if (res.headersSent) {\n    next(err);\n    return;\n  }\n  if (err instanceof AppError) {\n    res.status(err.status).json(err.toBody());\n    return;\n  }\n  log.error(`${req.method} ${req.path} failed`, err);\n  res.status(500).json({ message: 'Internal server error' });\n};\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-10-3",
+    "principles": [],
+    "files": {
+      "src/workouts/distance.ts": "const METERS_PER_MILE = 1609.344;\n\nexport class Distance {\n  private constructor(private readonly meters: number) {\n    if (!Number.isFinite(meters) || meters < 0) {\n      throw new RangeError('Distance must be a non-negative number');\n    }\n  }\n\n  static ofMeters(value: number): Distance {\n    return new Distance(value);\n  }\n\n  static ofMiles(value: number): Distance {\n    return new Distance(value * METERS_PER_MILE);\n  }\n\n  get inKilometers(): number {\n    return this.meters / 1000;\n  }\n\n  get inMiles(): number {\n    return this.meters / METERS_PER_MILE;\n  }\n\n  plus(other: Distance): Distance {\n    return new Distance(this.meters + other.meters);\n  }\n\n  isLongerThan(other: Distance): boolean {\n    return this.meters > other.meters;\n  }\n}\n",
+      "src/workouts/weekly-summary.ts": "import { Distance } from './distance';\n\nexport interface Run {\n  readonly distance: Distance;\n  readonly seconds: number;\n}\n\nexport function summarizeWeek(runs: readonly Run[], goal: Distance) {\n  const total = runs.reduce((sum, run) => sum.plus(run.distance), Distance.ofMeters(0));\n  return {\n    runs: runs.length,\n    kilometers: Number(total.inKilometers.toFixed(2)),\n    minutes: Math.round(runs.reduce((sum, run) => sum + run.seconds, 0) / 60),\n    goalReached: !goal.isLongerThan(total),\n  };\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-10-4",
+    "principles": [],
+    "files": {
+      "src/orders/create-order.dto.ts": "import { IsDateString, IsInt, IsUUID, Max, Min } from 'class-validator';\n\nexport class CreateOrderDto {\n  @IsUUID()\n  exhibitionId!: string;\n\n  @IsDateString()\n  visitDate!: string;\n\n  @IsInt()\n  @Min(1)\n  @Max(12)\n  quantity!: number;\n}\n",
+      "src/orders/orders.controller.ts": "import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';\nimport { CreateOrderDto } from './create-order.dto';\nimport { OrdersService } from './orders.service';\n\n@Controller('orders')\nexport class OrdersController {\n  constructor(private readonly orders: OrdersService) {}\n\n  @Post()\n  create(@Body() dto: CreateOrderDto) {\n    return this.orders.place(dto);\n  }\n\n  @Get(':id')\n  findOne(@Param('id', ParseUUIDPipe) id: string) {\n    return this.orders.getById(id);\n  }\n\n  @Delete(':id')\n  @HttpCode(204)\n  async cancel(@Param('id', ParseUUIDPipe) id: string): Promise<void> {\n    await this.orders.cancel(id);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-11-0",
+    "principles": [],
+    "files": {
+      "src/app/courses/lesson-icon.pipe.ts": "import { Pipe, PipeTransform } from '@angular/core';\n\nexport type LessonKind = 'video' | 'quiz' | 'reading';\n\nconst ICONS: Record<LessonKind, string> = {\n  video: 'play_circle',\n  quiz: 'help_outline',\n  reading: 'menu_book',\n};\n\n@Pipe({ name: 'lessonIcon', standalone: true })\nexport class LessonIconPipe implements PipeTransform {\n  transform(kind: LessonKind): string {\n    return ICONS[kind];\n  }\n}\n",
+      "src/app/courses/lesson-outline.component.ts": "import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';\nimport { LessonIconPipe, LessonKind } from './lesson-icon.pipe';\n\nexport interface OutlineLesson {\n  readonly id: string;\n  readonly title: string;\n  readonly kind: LessonKind;\n  readonly completed: boolean;\n}\n\n@Component({\n  selector: 'app-lesson-outline',\n  standalone: true,\n  imports: [LessonIconPipe],\n  changeDetection: ChangeDetectionStrategy.OnPush,\n  template: `\n    <p>{{ completedCount() }} of {{ lessons().length }} complete</p>\n    @for (lesson of lessons(); track lesson.id) {\n      <button type=\"button\" [class.done]=\"lesson.completed\" (click)=\"lessonSelected.emit(lesson.id)\">\n        <span class=\"material-icons\" aria-hidden=\"true\">{{ lesson.kind | lessonIcon }}</span>\n        {{ lesson.title }}\n      </button>\n    }\n  `,\n})\nexport class LessonOutlineComponent {\n  readonly lessons = input.required<readonly OutlineLesson[]>();\n  readonly lessonSelected = output<string>();\n\n  protected readonly completedCount = computed(\n    () => this.lessons().filter((lesson) => lesson.completed).length,\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-11-1",
+    "principles": [],
+    "files": {
+      "src/app/chat/message-transport.ts": "import { Observable } from 'rxjs';\n\nexport interface ChatMessage {\n  readonly id: string;\n  readonly author: string;\n  readonly body: string;\n}\n\nexport abstract class MessageTransport {\n  abstract messages(roomId: string): Observable<ChatMessage>;\n}\n",
+      "src/app/chat/room-feed.store.ts": "import { DestroyRef, Injectable, inject, signal } from '@angular/core';\nimport { Subscription } from 'rxjs';\nimport { ChatMessage, MessageTransport } from './message-transport';\n\n@Injectable()\nexport class RoomFeedStore {\n  private readonly transport = inject(MessageTransport);\n  private readonly messagesState = signal<readonly ChatMessage[]>([]);\n  private readonly failedState = signal(false);\n  private subscription?: Subscription;\n\n  readonly messages = this.messagesState.asReadonly();\n  readonly failed = this.failedState.asReadonly();\n\n  constructor() {\n    inject(DestroyRef).onDestroy(() => this.subscription?.unsubscribe());\n  }\n\n  open(roomId: string): void {\n    this.subscription?.unsubscribe();\n    this.messagesState.set([]);\n    this.failedState.set(false);\n    this.subscription = this.transport.messages(roomId).subscribe({\n      next: (message) => this.append(message),\n      error: () => this.failedState.set(true),\n    });\n  }\n\n  private append(message: ChatMessage): void {\n    this.messagesState.update((current) =>\n      current.some(({ id }) => id === message.id) ? current : [...current, message],\n    );\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-11-2",
+    "principles": [],
+    "files": {
+      "src/app/workouts/duration-input.component.ts": "import { Component, forwardRef, signal } from '@angular/core';\nimport { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';\n\n@Component({\n  selector: 'app-duration-input',\n  standalone: true,\n  providers: [\n    { provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => DurationInputComponent), multi: true },\n  ],\n  template: `\n    <input type=\"number\" min=\"0\" aria-label=\"Duration in minutes\"\n      [value]=\"minutes() ?? ''\" [disabled]=\"disabled()\"\n      (input)=\"handleInput($event)\" (blur)=\"onTouched()\" />\n  `,\n})\nexport class DurationInputComponent implements ControlValueAccessor {\n  protected readonly minutes = signal<number | null>(null);\n  protected readonly disabled = signal(false);\n  protected onTouched: () => void = () => {};\n  private onChange: (seconds: number | null) => void = () => {};\n\n  writeValue(seconds: number | null): void {\n    this.minutes.set(seconds === null ? null : seconds / 60);\n  }\n\n  registerOnChange(fn: (seconds: number | null) => void): void {\n    this.onChange = fn;\n  }\n\n  registerOnTouched(fn: () => void): void {\n    this.onTouched = fn;\n  }\n\n  setDisabledState(isDisabled: boolean): void {\n    this.disabled.set(isDisabled);\n  }\n\n  protected handleInput(event: Event): void {\n    const value = (event.target as HTMLInputElement).valueAsNumber;\n    const minutes = Number.isNaN(value) ? null : value;\n    this.minutes.set(minutes);\n    this.onChange(minutes === null ? null : minutes * 60);\n  }\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-11-3",
+    "principles": [],
+    "files": {
+      "src/app/listings/listing-api.service.ts": "import { HttpClient, HttpParams } from '@angular/common/http';\nimport { Injectable, inject } from '@angular/core';\nimport { Observable, map } from 'rxjs';\n\nexport interface Listing {\n  readonly id: string;\n  readonly address: string;\n  readonly price: number;\n}\n\nexport interface ListingQuery {\n  readonly city: string;\n  readonly maxPrice?: number;\n  readonly minBedrooms?: number;\n}\n\ninterface ListingDto {\n  listing_id: string;\n  street_address: string;\n  asking_price: number;\n}\n\n@Injectable({ providedIn: 'root' })\nexport class ListingApiService {\n  private readonly http = inject(HttpClient);\n\n  search(query: ListingQuery): Observable<Listing[]> {\n    let params = new HttpParams().set('city', query.city);\n    if (query.maxPrice !== undefined) {\n      params = params.set('max_price', query.maxPrice);\n    }\n    if (query.minBedrooms !== undefined) {\n      params = params.set('min_bedrooms', query.minBedrooms);\n    }\n    return this.http\n      .get<ListingDto[]>('/api/listings', { params })\n      .pipe(map((rows) => rows.map(toListing)));\n  }\n}\n\nfunction toListing(dto: ListingDto): Listing {\n  return { id: dto.listing_id, address: dto.street_address, price: dto.asking_price };\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-11-4",
+    "principles": [],
+    "files": {
+      "src/app/builds/build-state.ts": "export type BuildState =\n  | { readonly status: 'queued'; readonly position: number }\n  | { readonly status: 'running'; readonly step: string }\n  | { readonly status: 'finished'; readonly exitCode: number };\n\nexport function describeBuild(state: BuildState): string {\n  switch (state.status) {\n    case 'queued':\n      return `Queued (#${state.position})`;\n    case 'running':\n      return `Running ${state.step}`;\n    case 'finished':\n      return state.exitCode === 0 ? 'Passed' : `Failed with code ${state.exitCode}`;\n    default: {\n      const unreachable: never = state;\n      return unreachable;\n    }\n  }\n}\n",
+      "src/app/builds/build-badge.component.ts": "import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';\nimport { BuildState, describeBuild } from './build-state';\n\n@Component({\n  selector: 'app-build-badge',\n  standalone: true,\n  changeDetection: ChangeDetectionStrategy.OnPush,\n  template: `<span class=\"badge\" [attr.data-status]=\"state().status\">{{ label() }}</span>`,\n})\nexport class BuildBadgeComponent {\n  readonly state = input.required<BuildState>();\n  protected readonly label = computed(() => describeBuild(this.state()));\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-12-0",
+    "principles": [],
+    "files": {
+      "src/appointments/AppointmentStatusBadge.tsx": "import type { ReactElement } from 'react';\n\nexport type AppointmentStatus =\n  | { kind: 'scheduled'; startsAt: Date }\n  | { kind: 'inProgress'; room: string }\n  | { kind: 'completed'; followUpInDays: number | null };\n\nfunction assertNever(value: never): never {\n  throw new Error(`Unhandled status: ${JSON.stringify(value)}`);\n}\n\nfunction describe(status: AppointmentStatus): string {\n  switch (status.kind) {\n    case 'scheduled':\n      return `Starts at ${status.startsAt.toLocaleTimeString([], { timeStyle: 'short' })}`;\n    case 'inProgress':\n      return `In room ${status.room}`;\n    case 'completed':\n      return status.followUpInDays === null\n        ? 'Completed'\n        : `Follow up in ${status.followUpInDays} days`;\n    default:\n      return assertNever(status);\n  }\n}\n\nexport function AppointmentStatusBadge({ status }: { status: AppointmentStatus }): ReactElement {\n  return <span className={`badge badge-${status.kind}`}>{describe(status)}</span>;\n}\n",
+      "src/appointments/AppointmentCard.tsx": "import type { ReactNode } from 'react';\nimport { AppointmentStatusBadge, type AppointmentStatus } from './AppointmentStatusBadge';\n\ninterface AppointmentCardProps {\n  petName: string;\n  ownerName: string;\n  status: AppointmentStatus;\n  actions?: ReactNode;\n}\n\nexport function AppointmentCard({ petName, ownerName, status, actions }: AppointmentCardProps) {\n  return (\n    <article className=\"appointment-card\">\n      <h3>{petName}</h3>\n      <p>Owner: {ownerName}</p>\n      <AppointmentStatusBadge status={status} />\n      {actions && <footer>{actions}</footer>}\n    </article>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-12-1",
+    "principles": [],
+    "files": {
+      "src/chat/useRoomMessages.ts": "import { createContext, useContext, useEffect, useState } from 'react';\n\nexport interface ChatMessage {\n  id: string;\n  author: string;\n  body: string;\n}\n\nexport interface MessageFeed {\n  subscribe(roomId: string, onMessage: (message: ChatMessage) => void): () => void;\n}\n\nexport const MessageFeedContext = createContext<MessageFeed | null>(null);\n\nexport function useRoomMessages(roomId: string): readonly ChatMessage[] {\n  const feed = useContext(MessageFeedContext);\n  if (!feed) {\n    throw new Error('useRoomMessages requires a MessageFeedContext provider');\n  }\n\n  const [messages, setMessages] = useState<readonly ChatMessage[]>([]);\n\n  useEffect(() => {\n    setMessages([]);\n    return feed.subscribe(roomId, (message) => {\n      setMessages((current) => [...current, message]);\n    });\n  }, [feed, roomId]);\n\n  return messages;\n}\n",
+      "src/chat/MessageList.tsx": "import { useRoomMessages } from './useRoomMessages';\n\nexport function MessageList({ roomId }: { roomId: string }) {\n  const messages = useRoomMessages(roomId);\n\n  if (messages.length === 0) {\n    return <p>No messages yet.</p>;\n  }\n\n  return (\n    <ul aria-live=\"polite\">\n      {messages.map(({ id, author, body }) => (\n        <li key={id}>\n          <strong>{author}</strong> {body}\n        </li>\n      ))}\n    </ul>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-12-2",
+    "principles": [],
+    "files": {
+      "src/recipes/TextField.tsx": "import { forwardRef, useId, type ComponentPropsWithoutRef } from 'react';\n\ninterface TextFieldProps extends Omit<ComponentPropsWithoutRef<'input'>, 'id'> {\n  label: string;\n  error?: string;\n}\n\nexport const TextField = forwardRef<HTMLInputElement, TextFieldProps>(\n  function TextField({ label, error, ...inputProps }, ref) {\n    const id = useId();\n    const errorId = `${id}-error`;\n\n    return (\n      <div className=\"field\">\n        <label htmlFor={id}>{label}</label>\n        <input\n          {...inputProps}\n          ref={ref}\n          id={id}\n          aria-invalid={error ? true : inputProps['aria-invalid']}\n          aria-describedby={error ? errorId : inputProps['aria-describedby']}\n        />\n        {error && <p id={errorId} role=\"alert\">{error}</p>}\n      </div>\n    );\n  },\n);\n",
+      "src/recipes/IngredientForm.tsx": "import { useRef, useState, type FormEvent } from 'react';\nimport { TextField } from './TextField';\n\nexport function IngredientForm({ onAdd }: { onAdd: (name: string) => void }) {\n  const inputRef = useRef<HTMLInputElement>(null);\n  const [name, setName] = useState('');\n\n  function handleSubmit(event: FormEvent) {\n    event.preventDefault();\n    const trimmed = name.trim();\n    if (!trimmed) return;\n    onAdd(trimmed);\n    setName('');\n    inputRef.current?.focus();\n  }\n\n  return (\n    <form onSubmit={handleSubmit}>\n      <TextField ref={inputRef} label=\"Ingredient\" value={name} onChange={(e) => setName(e.target.value)} />\n      <button type=\"submit\">Add</button>\n    </form>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-12-3",
+    "principles": [],
+    "files": {
+      "src/listings/listingRepository.ts": "import 'server-only';\n\nexport interface Listing {\n  id: string;\n  address: string;\n  priceInCents: number;\n  bedrooms: number;\n}\n\nexport interface ListingReader {\n  findById(id: string): Promise<Listing | null>;\n}\n\nexport function createHttpListingReader(baseUrl: string): ListingReader {\n  return {\n    async findById(id) {\n      const response = await fetch(`${baseUrl}/listings/${encodeURIComponent(id)}`);\n      if (response.status === 404) return null;\n      if (!response.ok) throw new Error(`Listing request failed: ${response.status}`);\n      return (await response.json()) as Listing;\n    },\n  };\n}\n",
+      "app/listings/[id]/page.tsx": "import { notFound } from 'next/navigation';\nimport { createHttpListingReader } from '@/listings/listingRepository';\n\nconst listings = createHttpListingReader(process.env.LISTINGS_API_URL ?? 'http://localhost:4000');\nconst currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });\n\ninterface PageProps {\n  params: Promise<{ id: string }>;\n}\n\nexport default async function ListingPage({ params }: PageProps) {\n  const { id } = await params;\n  const listing = await listings.findById(id);\n  if (!listing) notFound();\n\n  return (\n    <main>\n      <h1>{listing.address}</h1>\n      <p>{currency.format(listing.priceInCents / 100)}</p>\n      <p>{listing.bedrooms} bedrooms</p>\n    </main>\n  );\n}\n"
+    }
+  },
+  {
+    "split": "tune",
+    "id": "learn-12-4",
+    "principles": [],
+    "files": {
+      "src/checkin/checkInReducer.ts": "export type Step = 'passengers' | 'seats' | 'review';\n\nexport interface CheckInState {\n  readonly step: Step;\n  readonly seats: Readonly<Record<string, string>>;\n}\n\nexport type CheckInAction =\n  | { type: 'seatChosen'; passengerId: string; seat: string }\n  | { type: 'stepOpened'; step: Step };\n\nexport const initialCheckIn: CheckInState = { step: 'passengers', seats: {} };\n\nexport function checkInReducer(state: CheckInState, action: CheckInAction): CheckInState {\n  switch (action.type) {\n    case 'seatChosen':\n      return { ...state, seats: { ...state.seats, [action.passengerId]: action.seat } };\n    case 'stepOpened':\n      return { ...state, step: action.step };\n  }\n}\n",
+      "src/checkin/CheckInWizard.tsx": "import { useReducer, type Dispatch, type ReactNode } from 'react';\nimport { checkInReducer, initialCheckIn, type CheckInAction, type CheckInState, type Step } from './checkInReducer';\n\nexport type StepRenderer = (state: CheckInState, dispatch: Dispatch<CheckInAction>) => ReactNode;\n\ninterface CheckInWizardProps {\n  steps: Record<Step, StepRenderer>;\n}\n\nexport function CheckInWizard({ steps }: CheckInWizardProps) {\n  const [state, dispatch] = useReducer(checkInReducer, initialCheckIn);\n\n  return (\n    <section aria-label=\"Online check-in\">\n      {steps[state.step](state, dispatch)}\n    </section>\n  );\n}\n"
+    }
+  }
+]

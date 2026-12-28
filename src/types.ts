@@ -1,9 +1,9 @@
-import type ts from 'typescript';
-import type { ClassModel } from './class-model.ts';
-import type { FunctionModel } from './function-model.ts';
-import type { Project } from './project.ts';
+import type ts from "typescript";
+import type { ClassModel } from "./class-model.ts";
+import type { FunctionModel } from "./function-model.ts";
+import type { Project } from "./project.ts";
 
-export type Severity = 'warn' | 'error';
+export type Severity = "warn" | "error";
 
 export interface Problem {
   file: string;
@@ -41,13 +41,15 @@ export interface Rule<Options extends object = object> {
 }
 
 /** Gives create() the type of the rule's own options. */
-export const defineRule = <Options extends object>(rule: Rule<Options>): Rule<Options> => rule;
+export const defineRule = <Options extends object>(
+  rule: Rule<Options>,
+): Rule<Options> => rule;
 
 /** What a config file may contain. */
 export interface RawConfig {
   paths?: string[];
   ignore?: string[];
-  rules?: Record<string, Severity | 'off' | [Severity | 'off', object?]>;
+  rules?: Record<string, Severity | "off" | [Severity | "off", object?]>;
 }
 
 export interface Config {

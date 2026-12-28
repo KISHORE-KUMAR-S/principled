@@ -1,93 +1,140 @@
-import ts from 'typescript';
-import { HOOKS, lineCount, walk } from '../ast.ts';
-import { ClassModel } from '../class-model.ts';
-import { outsideSystems } from '../packages.ts';
-import type { Project } from '../project.ts';
-import { defineRule } from '../types.ts';
+import ts from "typescript";
+import { HOOKS, lineCount, walk } from "../ast.ts";
+import { ClassModel } from "../class-model.ts";
+import { outsideSystems } from "../packages.ts";
+import type { Project } from "../project.ts";
+import { defineRule } from "../types.ts";
 
 export const classSize = defineRule({
-  id: 'srp/class-size',
-  description: 'A class stays under a line and method limit',
-  severity: 'warn',
+  id: "srp/class-size",
+  description: "A class stays under a line and method limit",
+  severity: "warn",
   options: { maxLines: 400, maxMethods: 20 },
   create: ({ options, report }) => ({
     class(c) {
       const lines = lineCount(c.node);
       // Angular decides which hooks exist, so they don't count against the class.
-      const methods = c.methods.filter((m) => !HOOKS.has(m.name) && !ts.isAccessor(m.node)).length;
+      const methods = c.methods.filter(
+        (m) => !HOOKS.has(m.name) && !ts.isAccessor(m.node),
+      ).length;
       const over: string[] = [];
-      if (lines > options.maxLines) over.push(`${lines} lines (max ${options.maxLines})`);
-      if (methods > options.maxMethods) over.push(`${methods} methods (max ${options.maxMethods})`);
-      if (over.length) report(c.node.name ?? c.node, c.name, `${c.name} has ${over.join(' and ')}. Split out what changes for a different reason`);
+      if (lines > options.maxLines)
+        over.push(`${lines} lines (max ${options.maxLines})`);
+      if (methods > options.maxMethods)
+        over.push(`${methods} methods (max ${options.maxMethods})`);
+      if (over.length)
+        report(
+          c.node.name ?? c.node,
+          c.name,
+          `${c.name} has ${over.join(" and ")}. Split out what changes for a different reason`,
+        );
     },
   }),
 });
 
 export const functionSize = defineRule({
-  id: 'srp/function-size',
-  description: 'A method or function stays under a line limit',
-  severity: 'warn',
+  id: "srp/function-size",
+  description: "A method or function stays under a line limit",
+  severity: "warn",
   options: { maxLines: 60 },
   create: ({ options, report }) => ({
     class(c) {
       for (const m of c.methods) {
         const lines = lineCount(m.node);
-        if (lines > options.maxLines) report(m.node.name, `${c.name}.${m.name}`, `${c.name}.${m.name} has ${lines} lines (max ${options.maxLines}). Move steps into smaller, named methods`);
+        if (lines > options.maxLines)
+          report(
+            m.node.name,
+            `${c.name}.${m.name}`,
+            `${c.name}.${m.name} has ${lines} lines (max ${options.maxLines}). Move steps into smaller, named methods`,
+          );
       }
     },
     function(f) {
       const lines = lineCount(f.node);
-      if (!f.isComponent && lines > options.maxLines) report(f.nameNode, f.name, `${f.name} has ${lines} lines (max ${options.maxLines}). Move steps into smaller, named functions`);
+      if (!f.isComponent && lines > options.maxLines)
+        report(
+          f.nameNode,
+          f.name,
+          `${f.name} has ${lines} lines (max ${options.maxLines}). Move steps into smaller, named functions`,
+        );
     },
   }),
 });
 
 export const componentSize = defineRule({
-  id: 'srp/component-size',
-  description: 'A React function component stays under a line and useState limit',
-  severity: 'warn',
+  id: "srp/component-size",
+  description:
+    "A React function component stays under a line and useState limit",
+  severity: "warn",
   options: { maxLines: 250, maxStates: 7 },
   create: ({ options, report }) => ({
     function(f) {
       if (!f.isComponent) return;
       const lines = lineCount(f.node);
       const over: string[] = [];
-      if (lines > options.maxLines) over.push(`${lines} lines (max ${options.maxLines})`);
-      if (f.stateCount > options.maxStates) over.push(`${f.stateCount} useState calls (max ${options.maxStates})`);
-      if (over.length) report(f.nameNode, f.name, `${f.name} has ${over.join(' and ')}. Move state into a hook, or markup into smaller components`);
+      if (lines > options.maxLines)
+        over.push(`${lines} lines (max ${options.maxLines})`);
+      if (f.stateCount > options.maxStates)
+        over.push(`${f.stateCount} useState calls (max ${options.maxStates})`);
+      if (over.length)
+        report(
+          f.nameNode,
+          f.name,
+          `${f.name} has ${over.join(" and ")}. Move state into a hook, or markup into smaller components`,
+        );
     },
   }),
 });
 
 export const maxDependencies = defineRule({
-  id: 'srp/max-dependencies',
-  description: 'A class is given few dependencies, by constructor or inject()',
-  severity: 'warn',
+  id: "srp/max-dependencies",
+  description: "A class is given few dependencies, by constructor or inject()",
+  severity: "warn",
   options: { max: 7 },
   create: ({ options, report }) => ({
     class(c) {
       const count = c.dependencies.length;
-      if (count > options.max) report(c.node.name ?? c.node, c.name, `${c.name} has ${count} dependencies (max ${options.max}). Group those used together behind one service, or split the class`);
+      if (count > options.max)
+        report(
+          c.node.name ?? c.node,
+          c.name,
+          `${c.name} has ${count} dependencies (max ${options.max}). Group those used together behind one service, or split the class`,
+        );
     },
   }),
 });
 
 export const cohesion = defineRule({
-  id: 'srp/cohesion',
-  description: 'The methods of a class work on shared state (the template counts as a user of it)',
-  severity: 'warn',
+  id: "srp/cohesion",
+  description:
+    "The methods of a class work on shared state (the template counts as a user of it)",
+  severity: "warn",
   options: {},
   create: ({ report }) => ({
     class(c) {
-      const users = c.methods.map((m) => ({ name: m.name, uses: ClassModel.membersUsed(m.node) }));
-      if (!users.every((u): u is { name: string; uses: Set<string> } => u.uses !== null)) return; // `this` is passed on, so anything may be shared
+      const users = c.methods.map((m) => ({
+        name: m.name,
+        uses: ClassModel.membersUsed(m.node),
+      }));
+      if (
+        !users.every(
+          (u): u is { name: string; uses: Set<string> } => u.uses !== null,
+        )
+      )
+        return; // `this` is passed on, so anything may be shared
       const groups: { names: Set<string>; methods: string[] }[] = [];
       const join = (names: string[], method?: string) => {
-        const touching = groups.filter((g) => names.some((n) => g.names.has(n)));
-        const merged = { names: new Set(names), methods: method ? [method] : [] };
+        const touching = groups.filter((g) =>
+          names.some((n) => g.names.has(n)),
+        );
+        const merged = {
+          names: new Set(names),
+          methods: method ? [method] : [],
+        };
         for (const g of touching) {
           g.names.forEach((n) => merged.names.add(n));
-          for (const m of g.methods) if (!merged.methods.includes(m)) merged.methods.push(m);
+          for (const m of g.methods)
+            if (!merged.methods.includes(m)) merged.methods.push(m);
           groups.splice(groups.indexOf(g), 1);
         }
         groups.push(merged);
@@ -96,81 +143,137 @@ export const cohesion = defineRule({
       if (c.templateWords.size) join([...c.templateWords]);
       const separate = groups.filter((g) => g.methods.length > 1);
       if (separate.length < 2) return;
-      const list = separate.map((g) => `[${g.methods.slice(0, 3).join(', ')}${g.methods.length > 3 ? ', …' : ''}]`).join(' and ');
-      report(c.node.name ?? c.node, c.name, `${c.name} has ${separate.length} groups of methods that share nothing: ${list}. Give each group its own class`);
+      const list = separate
+        .map(
+          (g) =>
+            `[${g.methods.slice(0, 3).join(", ")}${g.methods.length > 3 ? ", …" : ""}]`,
+        )
+        .join(" and ");
+      report(
+        c.node.name ?? c.node,
+        c.name,
+        `${c.name} has ${separate.length} groups of methods that share nothing: ${list}. Give each group its own class`,
+      );
     },
   }),
 });
 
 export const mixedIo = defineRule({
-  id: 'srp/mixed-io',
-  description: 'One class does not use several outside systems (files, database, e-mail, …) itself',
-  severity: 'warn',
+  id: "srp/mixed-io",
+  description:
+    "One class does not use several outside systems (files, database, e-mail, …) itself",
+  severity: "warn",
   options: { max: 1 },
   create: ({ options, project, report }) => ({
     class(c) {
       const kinds = outsideSystems(c.node, project);
-      if (kinds.size > options.max) report(c.node.name ?? c.node, c.name, `${c.name} works with ${[...kinds].join(' and ')} itself. Give each its own class`);
+      if (kinds.size > options.max)
+        report(
+          c.node.name ?? c.node,
+          c.name,
+          `${c.name} works with ${[...kinds].join(" and ")} itself. Give each its own class`,
+        );
     },
   }),
 });
 
 /** Method names that say which kind of work a class has taken on. */
 const JOBS: [string, RegExp][] = [
-  ['storage', /^(save|persist|insert|store|saveTo\w+|writeTo\w+)([A-Z]|$)/],
-  ['notification', /^(send|email|notify|sms)([A-Z]|$)/],
-  ['presentation', /^(render|print|display|toHtml|toPdf|toCsv|format)([A-Z]|$)/],
-  ['validation', /^(validate|check|verify)([A-Z]|$)/],
-  ['parsing', /^(parse|import)([A-Z]|$)/],
-  ['security', /^(hash|encrypt|decrypt|authenticate|login)([A-Z]|$)/],
-  ['calculation', /^(calculate|calc|compute)([A-Z]|$)/],
+  ["storage", /^(save|persist|insert|store|saveTo\w+|writeTo\w+)([A-Z]|$)/],
+  ["notification", /^(send|email|notify|sms)([A-Z]|$)/],
+  [
+    "presentation",
+    /^(render|print|display|toHtml|toPdf|toCsv|format)([A-Z]|$)/,
+  ],
+  ["validation", /^(validate|check|verify)([A-Z]|$)/],
+  ["parsing", /^(parse|import)([A-Z]|$)/],
+  ["security", /^(hash|encrypt|decrypt|authenticate|login)([A-Z]|$)/],
+  ["calculation", /^(calculate|calc|compute)([A-Z]|$)/],
 ];
 
 /** The kinds of work done in the code itself, as opposed to handed to another object. */
 function jobsIn(node: ts.Node, project: Project): Set<string> {
   const jobs = new Set<string>();
   for (const system of outsideSystems(node, project)) {
-    jobs.add(['a database', 'files'].includes(system) ? 'storage' : ['e-mail', 'messages'].includes(system) ? 'notification' : system);
+    jobs.add(
+      ["a database", "files"].includes(system)
+        ? "storage"
+        : ["e-mail", "messages"].includes(system)
+          ? "notification"
+          : system,
+    );
   }
   let checks = 0;
   let multiplies = false;
   let sums = false;
   walk(node, (n) => {
     if (ts.isIfStatement(n)) {
-      const then = ts.isBlock(n.thenStatement) ? n.thenStatement.statements[0] : n.thenStatement;
+      const then = ts.isBlock(n.thenStatement)
+        ? n.thenStatement.statements[0]
+        : n.thenStatement;
       if (then && ts.isThrowStatement(then)) checks++;
     }
     if (ts.isBinaryExpression(n)) {
-      if ([ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.AsteriskEqualsToken].includes(n.operatorToken.kind)) multiplies = true;
+      if (
+        [
+          ts.SyntaxKind.AsteriskToken,
+          ts.SyntaxKind.AsteriskEqualsToken,
+        ].includes(n.operatorToken.kind)
+      )
+        multiplies = true;
       if (n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) sums = true;
     }
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
       const [first] = n.arguments;
-      if (n.expression.name.text === 'reduce') sums = true;
-      if (n.expression.name.text === 'split' && first && ts.isStringLiteralLike(first) && /^[\n,;\t]$/.test(first.text)) jobs.add('parsing');
+      if (n.expression.name.text === "reduce") sums = true;
+      if (
+        n.expression.name.text === "split" &&
+        first &&
+        ts.isStringLiteralLike(first) &&
+        /^[\n,;\t]$/.test(first.text)
+      )
+        jobs.add("parsing");
     }
-    if ((ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) && /<(\w+)[^<>]*>[\s\S]*<\/|<(h\d|p|ul|table|tr|div|html)>/.test(n.getText())) jobs.add('presentation');
-    if (ts.isIdentifier(n) && /^((node:)?crypto|bcrypt(js)?|jsonwebtoken|argon2)$/.test(project.packageOf(n) ?? '')) jobs.add('security');
+    if (
+      (ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) &&
+      /<(\w+)[^<>]*>[\s\S]*<\/|<(h\d|p|ul|table|tr|div|html)>/.test(n.getText())
+    )
+      jobs.add("presentation");
+    if (
+      ts.isIdentifier(n) &&
+      /^((node:)?crypto|bcrypt(js)?|jsonwebtoken|argon2)$/.test(
+        project.packageOf(n) ?? "",
+      )
+    )
+      jobs.add("security");
   });
-  if (checks >= 2) jobs.add('validation');
-  if (multiplies && sums) jobs.add('calculation');
+  if (checks >= 2) jobs.add("validation");
+  if (multiplies && sums) jobs.add("calculation");
   return jobs;
 }
 
 export const mixedJobs = defineRule({
-  id: 'srp/mixed-jobs',
-  description: 'One class or function does not store, validate, calculate, present and notify all by itself',
-  severity: 'warn',
+  id: "srp/mixed-jobs",
+  description:
+    "One class or function does not store, validate, calculate, present and notify all by itself",
+  severity: "warn",
   options: { max: 2 },
   create({ options, project, report }) {
     const check = (node: ts.Node, name: string, jobs: Set<string>) => {
-      if (jobs.size > options.max) report(node, name, `${name} does ${jobs.size} kinds of work itself: ${[...jobs].join(', ')}. Move each into its own unit and let ${name} call them`);
+      if (jobs.size > options.max)
+        report(
+          node,
+          name,
+          `${name} does ${jobs.size} kinds of work itself: ${[...jobs].join(", ")}. Move each into its own unit and let ${name} call them`,
+        );
     };
     return {
       class(c) {
         if (c.isView) return;
         const jobs = jobsIn(c.node, project);
-        for (const m of c.methods) for (const [job, names] of JOBS) if (names.test(m.name)) jobs.add(job);
+        for (const m of c.methods)
+          for (const [job, names] of JOBS)
+            if (names.test(m.name)) jobs.add(job);
         check(c.node.name ?? c.node, c.name, jobs);
       },
       function(f) {

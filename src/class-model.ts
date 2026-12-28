@@ -1,8 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import ts from 'typescript';
-import type { Project } from './project.ts';
-import { hasModifier, walk } from './ast.ts';
+import fs from "node:fs";
+import path from "node:path";
+import ts from "typescript";
+import type { Project } from "./project.ts";
+import { hasModifier, walk } from "./ast.ts";
 
 const SERVICE_NAME = /(Service|Repository|Store|Controller|Manager|Gateway)$/;
 
@@ -22,27 +22,34 @@ export class ClassModel {
 
   constructor(node: ts.ClassDeclaration, project: Project) {
     this.node = node;
-    this.name = node.name?.text ?? '(anonymous class)';
+    this.name = node.name?.text ?? "(anonymous class)";
     this.#project = project;
     this.decorators = new Map(
       (ts.getDecorators(node) ?? [])
         .map((d) => d.expression)
         .filter(ts.isCallExpression)
-        .map((call): [string, ts.CallExpression] => [call.expression.getText(), call]),
+        .map((call): [string, ts.CallExpression] => [
+          call.expression.getText(),
+          call,
+        ]),
     );
   }
 
   get isInjectable() {
-    return this.decorators.has('Injectable');
+    return this.decorators.has("Injectable");
   }
 
   get isView() {
-    return this.decorators.has('Component') || this.decorators.has('Directive');
+    return this.decorators.has("Component") || this.decorators.has("Directive");
   }
 
   /** Angular or NestJS creates it, so everything in its constructor is a dependency. */
   get isManaged() {
-    return this.isInjectable || this.isView || ['Pipe', 'Controller', 'Resolver'].some((d) => this.decorators.has(d));
+    return (
+      this.isInjectable ||
+      this.isView ||
+      ["Pipe", "Controller", "Resolver"].some((d) => this.decorators.has(d))
+    );
   }
 
   /** Marked as a service, or named like one (plain Node.js has no decorator to go by). */
@@ -53,10 +60,24 @@ export class ClassModel {
   /** Methods, accessors and arrow-function fields, as { name, node, body }. */
   get methods(): Method[] {
     return this.node.members.flatMap((member) => {
-      if (hasModifier(member, ts.SyntaxKind.StaticKeyword) || !member.name) return [];
+      if (hasModifier(member, ts.SyntaxKind.StaticKeyword) || !member.name)
+        return [];
       const fn = ts.isPropertyDeclaration(member) ? member.initializer : member;
-      const callable = fn && (ts.isMethodDeclaration(fn) || ts.isAccessor(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn));
-      return callable && fn.body ? [{ name: member.name.getText(), node: member as Method['node'], body: fn.body }] : [];
+      const callable =
+        fn &&
+        (ts.isMethodDeclaration(fn) ||
+          ts.isAccessor(fn) ||
+          ts.isArrowFunction(fn) ||
+          ts.isFunctionExpression(fn));
+      return callable && fn.body
+        ? [
+            {
+              name: member.name.getText(),
+              node: member as Method["node"],
+              body: fn.body,
+            },
+          ]
+        : [];
     });
   }
 
@@ -70,18 +91,39 @@ export class ClassModel {
   }
 
   /** The declaration of a field that other code can write to, including `constructor(public x)`. */
-  openField(name: string): ts.PropertyDeclaration | ts.ParameterDeclaration | undefined {
-    const closed = [ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword];
-    const isOpen = (f: ts.Node) => !name.startsWith('_') && !name.startsWith('#') && !closed.some((k) => hasModifier(f, k));
-    const field = this.node.members.filter(ts.isPropertyDeclaration).find((f) => f.name.getText() === name);
+  openField(
+    name: string,
+  ): ts.PropertyDeclaration | ts.ParameterDeclaration | undefined {
+    const closed = [
+      ts.SyntaxKind.PrivateKeyword,
+      ts.SyntaxKind.ProtectedKeyword,
+    ];
+    const isOpen = (f: ts.Node) =>
+      !name.startsWith("_") &&
+      !name.startsWith("#") &&
+      !closed.some((k) => hasModifier(f, k));
+    const field = this.node.members
+      .filter(ts.isPropertyDeclaration)
+      .find((f) => f.name.getText() === name);
     if (field) return isOpen(field) ? field : undefined;
-    const parameters = this.node.members.filter(ts.isConstructorDeclaration).flatMap((m) => [...m.parameters]);
-    return parameters.find((p) => p.name.getText() === name && isOpen(p) && [ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.ReadonlyKeyword].some((k) => hasModifier(p, k)));
+    const parameters = this.node.members
+      .filter(ts.isConstructorDeclaration)
+      .flatMap((m) => [...m.parameters]);
+    return parameters.find(
+      (p) =>
+        p.name.getText() === name &&
+        isOpen(p) &&
+        [ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.ReadonlyKeyword].some((k) =>
+          hasModifier(p, k),
+        ),
+    );
   }
 
   /** What the class is given: constructor parameters and `inject()` fields. */
   get dependencies(): string[] {
-    const params = this.node.members.filter(ts.isConstructorDeclaration).find((m) => m.body)?.parameters ?? [];
+    const params =
+      this.node.members.filter(ts.isConstructorDeclaration).find((m) => m.body)
+        ?.parameters ?? [];
     const fromConstructor = params
       .filter((p) => this.isManaged || this.#project.hasBehaviour(p.type))
       .map((p) => p.type?.getText() ?? p.name.getText());
@@ -91,7 +133,8 @@ export class ClassModel {
         const tokens: string[] = [];
         const visit = (n: ts.Node) => {
           if (ts.isFunctionLike(n)) return;
-          if (ts.isCallExpression(n) && n.expression.getText() === 'inject') tokens.push(n.arguments[0]?.getText() ?? '');
+          if (ts.isCallExpression(n) && n.expression.getText() === "inject")
+            tokens.push(n.arguments[0]?.getText() ?? "");
           ts.forEachChild(n, visit);
         };
         if (m.initializer) visit(m.initializer);
@@ -102,9 +145,13 @@ export class ClassModel {
 
   /** The class this one extends, when it is part of the linted project. */
   get base(): ClassModel | undefined {
-    const clause = this.node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
+    const clause = this.node.heritageClauses?.find(
+      (h) => h.token === ts.SyntaxKind.ExtendsKeyword,
+    );
     const node = clause && this.#project.classOf(clause.types[0].expression);
-    return node && this.#project.isOwn(node) ? new ClassModel(node, this.#project) : undefined;
+    return node && this.#project.isOwn(node)
+      ? new ClassModel(node, this.#project)
+      : undefined;
   }
 
   get ancestors(): ClassModel[] {
@@ -121,19 +168,27 @@ export class ClassModel {
 
   /** Every identifier in the component's template (inline or templateUrl). */
   get templateWords(): Set<string> {
-    return (this.#templateWords ??= new Set(this.#templateText().match(/[A-Za-z_$][\w$]*/g)));
+    return (this.#templateWords ??= new Set(
+      this.#templateText().match(/[A-Za-z_$][\w$]*/g),
+    ));
   }
 
   #templateText(): string {
-    const meta = this.decorators.get('Component')?.arguments[0];
-    if (!meta || !ts.isObjectLiteralExpression(meta)) return '';
-    const value = (key: string) => meta.properties.filter(ts.isPropertyAssignment).find((p) => p.name.getText() === key)?.initializer;
-    const inline = value('template');
+    const meta = this.decorators.get("Component")?.arguments[0];
+    if (!meta || !ts.isObjectLiteralExpression(meta)) return "";
+    const value = (key: string) =>
+      meta.properties
+        .filter(ts.isPropertyAssignment)
+        .find((p) => p.name.getText() === key)?.initializer;
+    const inline = value("template");
     if (inline) return inline.getText();
-    const url = value('templateUrl');
-    if (!url || !ts.isStringLiteralLike(url)) return '';
-    const file = path.resolve(path.dirname(this.node.getSourceFile().fileName), url.text);
-    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const url = value("templateUrl");
+    if (!url || !ts.isStringLiteralLike(url)) return "";
+    const file = path.resolve(
+      path.dirname(this.node.getSourceFile().fileName),
+      url.text,
+    );
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   }
 
   /** Names read or written through `this` inside a node, or null if `this` itself escapes. */
@@ -142,7 +197,8 @@ export class ClassModel {
     let escapes = false;
     walk(node, (n) => {
       if (n.kind !== ts.SyntaxKind.ThisKeyword) return;
-      if (ts.isPropertyAccessExpression(n.parent)) names.add(n.parent.name.text);
+      if (ts.isPropertyAccessExpression(n.parent))
+        names.add(n.parent.name.text);
       else escapes = true;
     });
     return escapes ? null : names;

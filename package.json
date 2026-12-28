@@ -21,7 +21,8 @@
     "typecheck": "tsc",
     "test": "node --test test/*.test.ts",
     "benchmark": "node benchmark/run.ts",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "format": "prettier --write ."
   },
   "keywords": [
     "solid",
@@ -41,5 +42,8 @@
     "@types/node": "^24.0.0",
     "typescript": "~5.9.0"
   },
-  "private": true
+  "private": true,
+  "dependencies": {
+    "prettier": "^3.10.3"
+  }
 }

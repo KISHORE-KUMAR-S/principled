@@ -1,141 +1,230 @@
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { test } from 'node:test';
-import type { Ask } from '../src/claude.ts';
-import { run } from '../src/cli.ts';
-import { project } from './helpers.ts';
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { Ask } from "../src/claude.ts";
+import { run } from "../src/cli.ts";
+import { project } from "./helpers.ts";
 
 const asked: string[] = [];
 const fakeAsk: Ask = async ({ prompt }) => {
   asked.push(prompt);
-  return { output: { violations: [{ principle: 'srp', line: 1, name: 'CartStore', problem: 'CartStore does two jobs.', fix: 'split it.' }] }, ms: 1, usd: 0.01 };
+  return {
+    output: {
+      violations: [
+        {
+          principle: "srp",
+          line: 1,
+          name: "CartStore",
+          problem: "CartStore does two jobs.",
+          fix: "split it.",
+        },
+      ],
+    },
+    ms: 1,
+    usd: 0.01,
+  };
 };
-const BAD = 'export class CartStore { items = []; }\n';
+const BAD = "export class CartStore { items = []; }\n";
 const cli = async (cwd: string, ...args: string[]) => {
   const output: string[] = [];
-  const code = await run(args, { cwd, ask: fakeAsk, out: (s) => output.push(s), err: (s) => output.push(s) });
-  return { code, output: output.join('\n') };
+  const code = await run(args, {
+    cwd,
+    ask: fakeAsk,
+    out: (s) => output.push(s),
+    err: (s) => output.push(s),
+  });
+  return { code, output: output.join("\n") };
 };
 
-test('warnings pass unless --max-warnings says otherwise', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD });
+test("warnings pass unless --max-warnings says otherwise", async (t) => {
+  const cwd = project(t, { "src/a.ts": BAD });
   assert.equal((await cli(cwd)).code, 0);
-  assert.equal((await cli(cwd, '--max-warnings', '0')).code, 1);
+  assert.equal((await cli(cwd, "--max-warnings", "0")).code, 1);
 });
 
-test('errors fail', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD, 'pillarlint.config.json': '{"rules":{"encapsulation/no-exposed-state":"error"}}' });
+test("errors fail", async (t) => {
+  const cwd = project(t, {
+    "src/a.ts": BAD,
+    "pillarlint.config.json":
+      '{"rules":{"encapsulation/no-exposed-state":"error"}}',
+  });
   assert.equal((await cli(cwd)).code, 1);
 });
 
-test('the baseline hides known problems, even after they move, but not new ones', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD });
-  assert.equal((await cli(cwd, '--save-baseline')).code, 0);
-  fs.writeFileSync(path.join(cwd, 'src/a.ts'), `\n\n${BAD}`);
-  assert.equal((await cli(cwd, '--max-warnings', '0')).code, 0);
-  fs.writeFileSync(path.join(cwd, 'src/b.ts'), BAD);
-  assert.equal((await cli(cwd, '--max-warnings', '0')).code, 1);
+test("the baseline hides known problems, even after they move, but not new ones", async (t) => {
+  const cwd = project(t, { "src/a.ts": BAD });
+  assert.equal((await cli(cwd, "--save-baseline")).code, 0);
+  fs.writeFileSync(path.join(cwd, "src/a.ts"), `\n\n${BAD}`);
+  assert.equal((await cli(cwd, "--max-warnings", "0")).code, 0);
+  fs.writeFileSync(path.join(cwd, "src/b.ts"), BAD);
+  assert.equal((await cli(cwd, "--max-warnings", "0")).code, 1);
 });
 
-test('comments switch rules off', async (t) => {
-  const quiet = async (text: string) => (await cli(project(t, { 'src/a.ts': text }), '--max-warnings', '0')).code;
-  assert.equal(await quiet('export class CartStore {\n  // pillarlint-disable-next-line encapsulation/no-exposed-state -- legacy\n  items = [];\n}'), 0);
+test("comments switch rules off", async (t) => {
+  const quiet = async (text: string) =>
+    (await cli(project(t, { "src/a.ts": text }), "--max-warnings", "0")).code;
+  assert.equal(
+    await quiet(
+      "export class CartStore {\n  // pillarlint-disable-next-line encapsulation/no-exposed-state -- legacy\n  items = [];\n}",
+    ),
+    0,
+  );
   assert.equal(await quiet(`/* pillarlint-disable */\n${BAD}`), 0);
   assert.equal(await quiet(`// pillarlint-disable srp/cohesion\n${BAD}`), 1);
 });
 
-test('--init writes a config that loads, and never overwrites one', async (t) => {
-  const cwd = project(t, { 'src/a.ts': 'export {};' });
-  assert.equal((await cli(cwd, '--init')).code, 0);
+test("--init writes a config that loads, and never overwrites one", async (t) => {
+  const cwd = project(t, { "src/a.ts": "export {};" });
+  assert.equal((await cli(cwd, "--init")).code, 0);
   assert.equal((await cli(cwd)).code, 0);
-  assert.equal((await cli(cwd, '--init')).code, 2);
+  assert.equal((await cli(cwd, "--init")).code, 2);
 });
 
-test('mistakes exit with 2 and say why', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD, 'bad.json': '{"rules":{"srp/nope":"warn"}}', 'empty/x.txt': '' });
-  assert.match((await cli(cwd, '--config', 'bad.json')).output, /Unknown rule "srp\/nope"/);
-  for (const args of [['--config', 'bad.json'], ['--config', 'none.json'], ['--format', 'xml'], ['--max-warnings', 'x'], ['missing'], ['empty'], ['--what'], ['--only', 'x'], ['--only', 'oop', '--save-baseline']]) {
-    assert.equal((await cli(cwd, ...args)).code, 2, args.join(' '));
+test("mistakes exit with 2 and say why", async (t) => {
+  const cwd = project(t, {
+    "src/a.ts": BAD,
+    "bad.json": '{"rules":{"srp/nope":"warn"}}',
+    "empty/x.txt": "",
+  });
+  assert.match(
+    (await cli(cwd, "--config", "bad.json")).output,
+    /Unknown rule "srp\/nope"/,
+  );
+  for (const args of [
+    ["--config", "bad.json"],
+    ["--config", "none.json"],
+    ["--format", "xml"],
+    ["--max-warnings", "x"],
+    ["missing"],
+    ["empty"],
+    ["--what"],
+    ["--only", "x"],
+    ["--only", "oop", "--save-baseline"],
+  ]) {
+    assert.equal((await cli(cwd, ...args)).code, 2, args.join(" "));
   }
 });
 
-test('text output reads like a linter', async (t) => {
-  const { output } = await cli(project(t, { 'src/a.ts': BAD }));
-  assert.equal(output, [
-    '',
-    'src/a.ts',
-    '    1:26  warning  Anyone can overwrite CartStore.items  encapsulation/no-exposed-state',
-    '                   → Make it private or readonly',
-    '',
-    'SOLID principles',
-    '     0  Single responsibility',
-    '     0  Open/closed',
-    '     0  Liskov substitution',
-    '     0  Interface segregation',
-    '     0  Dependency inversion',
-    '',
-    'OOP concepts',
-    '     1  Encapsulation',
-    '     0  Abstraction',
-    '     0  Inheritance',
-    '     0  Polymorphism',
-    '',
-    '✖ 1 problem (0 errors, 1 warning) in 1 file',
-  ].join('\n'));
-  assert.equal((await cli(project(t, { 'src/a.ts': 'export {};' }))).output, '✔ No problems in 1 file');
+test("text output reads like a linter", async (t) => {
+  const { output } = await cli(project(t, { "src/a.ts": BAD }));
+  assert.equal(
+    output,
+    [
+      "",
+      "src/a.ts",
+      "    1:26  warning  Anyone can overwrite CartStore.items  encapsulation/no-exposed-state",
+      "                   → Make it private or readonly",
+      "",
+      "SOLID principles",
+      "     0  Single responsibility",
+      "     0  Open/closed",
+      "     0  Liskov substitution",
+      "     0  Interface segregation",
+      "     0  Dependency inversion",
+      "",
+      "OOP concepts",
+      "     1  Encapsulation",
+      "     0  Abstraction",
+      "     0  Inheritance",
+      "     0  Polymorphism",
+      "",
+      "✖ 1 problem (0 errors, 1 warning) in 1 file",
+    ].join("\n"),
+  );
+  assert.equal(
+    (await cli(project(t, { "src/a.ts": "export {};" }))).output,
+    "✔ No problems in 1 file",
+  );
 });
 
-test('ai output explains each rule once and gives one full line per problem', async (t) => {
-  const { output } = await cli(project(t, { 'src/a.ts': BAD, 'src/b.ts': BAD }), '--format', 'ai');
+test("ai output explains each rule once and gives one full line per problem", async (t) => {
+  const { output } = await cli(
+    project(t, { "src/a.ts": BAD, "src/b.ts": BAD }),
+    "--format",
+    "ai",
+  );
   assert.equal(output.match(/^- encapsulation\/no-exposed-state/gm)?.length, 1);
-  assert.match(output, /^src\/b\.ts:1:26 \| warn \| encapsulation\/no-exposed-state \| Anyone can overwrite CartStore\.items \| Make it private or readonly$/m);
+  assert.match(
+    output,
+    /^src\/b\.ts:1:26 \| warn \| encapsulation\/no-exposed-state \| Anyone can overwrite CartStore\.items \| Make it private or readonly$/m,
+  );
 });
 
-test('json output', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD });
-  const [problem] = JSON.parse((await cli(cwd, '--format', 'json')).output);
-  assert.deepEqual([problem.file, problem.line, problem.rule], ['src/a.ts', 1, 'encapsulation/no-exposed-state']);
+test("json output", async (t) => {
+  const cwd = project(t, { "src/a.ts": BAD });
+  const [problem] = JSON.parse((await cli(cwd, "--format", "json")).output);
+  assert.deepEqual(
+    [problem.file, problem.line, problem.rule],
+    ["src/a.ts", 1, "encapsulation/no-exposed-state"],
+  );
 });
 
-test('--ai adds what Claude found, in the same layout, and only runs when asked', async (t) => {
-  const cwd = project(t, { 'src/a.ts': "import { b } from './b';\nexport const a = b;", 'src/b.ts': 'export const b = 1;' });
+test("--ai adds what Claude found, in the same layout, and only runs when asked", async (t) => {
+  const cwd = project(t, {
+    "src/a.ts": "import { b } from './b';\nexport const a = b;",
+    "src/b.ts": "export const b = 1;",
+  });
   asked.length = 0;
   await cli(cwd);
   assert.equal(asked.length, 0);
-  const { output } = await cli(cwd, '--ai', 'src/a.ts', 'src/b.ts');
+  const { output } = await cli(cwd, "--ai", "src/a.ts", "src/b.ts");
   assert.equal(asked.length, 2);
-  assert.ok(asked.some((p) => p.includes('path="src/b.ts" role="context"') && p.includes('1| import { b }')));
-  assert.match(output, /1:1 {2}warning {2}CartStore does two jobs {2}srp\/claude\n\s+→ Split it/);
+  assert.ok(
+    asked.some(
+      (p) =>
+        p.includes('path="src/b.ts" role="context"') &&
+        p.includes("1| import { b }"),
+    ),
+  );
+  assert.match(
+    output,
+    /1:1 {2}warning {2}CartStore does two jobs {2}srp\/claude\n\s+→ Split it/,
+  );
 });
 
-test('--ai refuses to send more files than the limit', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD, 'src/b.ts': BAD });
+test("--ai refuses to send more files than the limit", async (t) => {
+  const cwd = project(t, { "src/a.ts": BAD, "src/b.ts": BAD });
   asked.length = 0;
-  assert.equal((await cli(cwd, '--ai', '--ai-max-files', '1')).code, 2);
-  assert.equal((await cli(cwd, '--ai', '--ai-max-files', 'x')).code, 2);
+  assert.equal((await cli(cwd, "--ai", "--ai-max-files", "1")).code, 2);
+  assert.equal((await cli(cwd, "--ai", "--ai-max-files", "x")).code, 2);
   assert.equal(asked.length, 0);
 });
 
-test('--ai respects disable comments', async (t) => {
-  const cwd = project(t, { 'src/a.ts': 'export {}; // pillarlint-disable srp/claude' });
-  assert.match((await cli(cwd, '--ai')).output, /No problems/);
+test("--ai respects disable comments", async (t) => {
+  const cwd = project(t, {
+    "src/a.ts": "export {}; // pillarlint-disable srp/claude",
+  });
+  assert.match((await cli(cwd, "--ai")).output, /No problems/);
 });
 
-test('--only checks one group and shows only that group', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD });
-  assert.match((await cli(cwd, '--only', 'solid')).output, /No problems/);
-  const { output } = await cli(cwd, '--only', 'oop');
+test("--only checks one group and shows only that group", async (t) => {
+  const cwd = project(t, { "src/a.ts": BAD });
+  assert.match((await cli(cwd, "--only", "solid")).output, /No problems/);
+  const { output } = await cli(cwd, "--only", "oop");
   assert.match(output, /encapsulation\/no-exposed-state/);
   assert.match(output, /OOP concepts/);
   assert.doesNotMatch(output, /SOLID principles/);
-  assert.match((await cli(cwd, '--ai', '--only', 'oop')).output, /✖ 1 problem /); // Claude's srp finding is left out
+  assert.match(
+    (await cli(cwd, "--ai", "--only", "oop")).output,
+    /✖ 1 problem /,
+  ); // Claude's srp finding is left out
 });
 
-test('summary output is a prompt that lists every problem under its file', async (t) => {
-  const cwd = project(t, { 'src/a.ts': BAD, 'src/b.ts': BAD });
-  const { output } = await cli(cwd, '--format', 'summary');
-  assert.match(output, /^TASK: verify, then fix .* 0 errors, 2 warnings, 2 files\.$/m);
-  assert.match(output, /^src\/b\.ts\n {2}L1 encapsulation\/no-exposed-state: Anyone can overwrite CartStore\.items -> Make it private or readonly$/m);
-  assert.match((await cli(project(t, { 'src/a.ts': 'export {};' }), '--format', 'summary')).output, /Nothing to do/);
+test("summary output is a prompt that lists every problem under its file", async (t) => {
+  const cwd = project(t, { "src/a.ts": BAD, "src/b.ts": BAD });
+  const { output } = await cli(cwd, "--format", "summary");
+  assert.match(
+    output,
+    /^TASK: verify, then fix .* 0 errors, 2 warnings, 2 files\.$/m,
+  );
+  assert.match(
+    output,
+    /^src\/b\.ts\n {2}L1 encapsulation\/no-exposed-state: Anyone can overwrite CartStore\.items -> Make it private or readonly$/m,
+  );
+  assert.match(
+    (await cli(project(t, { "src/a.ts": "export {};" }), "--format", "summary"))
+      .output,
+    /Nothing to do/,
+  );
 });

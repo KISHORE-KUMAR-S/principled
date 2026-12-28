@@ -1,8 +1,14 @@
-import ts from 'typescript';
+import ts from "typescript";
 
 export const HOOKS = new Set([
-  'ngOnChanges', 'ngOnInit', 'ngDoCheck', 'ngAfterContentInit', 'ngAfterContentChecked',
-  'ngAfterViewInit', 'ngAfterViewChecked', 'ngOnDestroy',
+  "ngOnChanges",
+  "ngOnInit",
+  "ngDoCheck",
+  "ngAfterContentInit",
+  "ngAfterContentChecked",
+  "ngAfterViewInit",
+  "ngAfterViewChecked",
+  "ngOnDestroy",
 ]);
 
 export function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
@@ -17,7 +23,10 @@ export function lineCount(node: ts.Node) {
 }
 
 export function hasModifier(node: ts.Node, kind: ts.SyntaxKind) {
-  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === kind);
+  return (
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node) ?? []).some((m) => m.kind === kind)
+  );
 }
 
 /** True for `{}`. A comment inside marks it as deliberate, so that doesn't count. */
@@ -28,15 +37,30 @@ export function isEmptyBody(body: ts.Block) {
 /** True when a method was given nothing to do: `{}`, `{ return; }` or `{ return undefined; }`. */
 export function doesNothing(body: ts.Block) {
   const [only, ...rest] = body.statements;
-  return isEmptyBody(body) || (rest.length === 0 && only !== undefined && ts.isReturnStatement(only) && (!only.expression || only.expression.getText() === 'undefined'));
+  return (
+    isEmptyBody(body) ||
+    (rest.length === 0 &&
+      only !== undefined &&
+      ts.isReturnStatement(only) &&
+      (!only.expression || only.expression.getText() === "undefined"))
+  );
 }
 
 export function onlyThrows(body: ts.Block) {
-  return body.statements.length === 1 && ts.isThrowStatement(body.statements[0]);
+  return (
+    body.statements.length === 1 && ts.isThrowStatement(body.statements[0])
+  );
 }
 
-export function isMethodMember(member: ts.TypeElement): member is ts.MethodSignature | ts.PropertySignature {
-  return ts.isMethodSignature(member) || (ts.isPropertySignature(member) && member.type !== undefined && ts.isFunctionTypeNode(member.type));
+export function isMethodMember(
+  member: ts.TypeElement,
+): member is ts.MethodSignature | ts.PropertySignature {
+  return (
+    ts.isMethodSignature(member) ||
+    (ts.isPropertySignature(member) &&
+      member.type !== undefined &&
+      ts.isFunctionTypeNode(member.type))
+  );
 }
 
 export interface Branch {
@@ -48,7 +72,11 @@ export interface Branch {
 export function branchesIn(block: ts.Block | ts.SourceFile): Branch[] {
   const found: Branch[] = [];
   for (const statement of block.statements) {
-    for (let n: ts.Statement | undefined = statement; n && ts.isIfStatement(n); n = n.elseStatement) {
+    for (
+      let n: ts.Statement | undefined = statement;
+      n && ts.isIfStatement(n);
+      n = n.elseStatement
+    ) {
       found.push({ test: n.expression, body: n.thenStatement });
     }
   }
@@ -56,38 +84,65 @@ export function branchesIn(block: ts.Block | ts.SourceFile): Branch[] {
 }
 
 /** The two sides of `a === b`, or undefined. */
-export function equality(node: ts.Expression): { left: ts.Expression; right: ts.Expression } | undefined {
-  const isEqual = ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(node.operatorToken.kind);
+export function equality(
+  node: ts.Expression,
+): { left: ts.Expression; right: ts.Expression } | undefined {
+  const isEqual =
+    ts.isBinaryExpression(node) &&
+    [
+      ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.EqualsEqualsToken,
+    ].includes(node.operatorToken.kind);
   return isEqual ? node : undefined;
 }
 
-const CHANGES_COLLECTION = /^(push|pop|shift|unshift|splice|set|add|delete|clear)$/;
+const CHANGES_COLLECTION =
+  /^(push|pop|shift|unshift|splice|set|add|delete|clear)$/;
 
 export interface Write {
   /** The `a.b` that is changed. */
   target: ts.PropertyAccessExpression;
   /** `=` replaces the value; the others change what is already there. */
-  kind: 'replace' | 'adjust' | 'collection';
+  kind: "replace" | "adjust" | "collection";
 }
 
 /** Every `a.b = …`, `a.b += …`, `a.b++` and `a.b.push(…)` inside a node. */
 export function writesIn(node: ts.Node): Write[] {
   const found: Write[] = [];
-  const add = (target: ts.Expression, kind: Write['kind']) => {
+  const add = (target: ts.Expression, kind: Write["kind"]) => {
     if (ts.isPropertyAccessExpression(target)) found.push({ target, kind });
   };
   walk(node, (n) => {
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-      add(n.left, n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? 'replace' : 'adjust');
+    if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      add(
+        n.left,
+        n.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          ? "replace"
+          : "adjust",
+      );
     }
-    if ((ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator)) {
-      add(n.operand, 'adjust');
+    if (
+      (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(
+        n.operator,
+      )
+    ) {
+      add(n.operand, "adjust");
     }
-    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && CHANGES_COLLECTION.test(n.expression.name.text)) {
-      add(n.expression.expression, 'collection');
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      CHANGES_COLLECTION.test(n.expression.name.text)
+    ) {
+      add(n.expression.expression, "collection");
     }
   });
   return found;
 }
 
-export const isOnThis = (target: ts.PropertyAccessExpression) => target.expression.kind === ts.SyntaxKind.ThisKeyword;
+export const isOnThis = (target: ts.PropertyAccessExpression) =>
+  target.expression.kind === ts.SyntaxKind.ThisKeyword;
