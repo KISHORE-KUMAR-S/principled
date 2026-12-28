@@ -1,7 +1,8 @@
 import ts from 'typescript';
-import { HOOKS, lineCount } from '../ast.ts';
+import { HOOKS, lineCount, walk } from '../ast.ts';
 import { ClassModel } from '../class-model.ts';
-import { kindOf } from '../packages.ts';
+import { outsideSystems } from '../packages.ts';
+import type { Project } from '../project.ts';
 import { defineRule } from '../types.ts';
 
 export const classSize = defineRule({
@@ -108,16 +109,73 @@ export const mixedIo = defineRule({
   options: { max: 1 },
   create: ({ options, project, report }) => ({
     class(c) {
-      const kinds = new Set<string>();
-      // Types are fine: being given a connection isn't the same as using the package.
-      const visit = (n: ts.Node) => {
-        if (ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n)) return;
-        const kind = ts.isIdentifier(n) && kindOf(project.packageOf(n) ?? '');
-        if (kind) kinds.add(kind);
-        ts.forEachChild(n, visit);
-      };
-      visit(c.node);
+      const kinds = outsideSystems(c.node, project);
       if (kinds.size > options.max) report(c.node.name ?? c.node, c.name, `${c.name} works with ${[...kinds].join(' and ')} itself. Give each its own class`);
     },
   }),
+});
+
+/** Method names that say which kind of work a class has taken on. */
+const JOBS: [string, RegExp][] = [
+  ['storage', /^(save|persist|insert|store|saveTo\w+|writeTo\w+)([A-Z]|$)/],
+  ['notification', /^(send|email|notify|sms)([A-Z]|$)/],
+  ['presentation', /^(render|print|display|toHtml|toPdf|toCsv|format)([A-Z]|$)/],
+  ['validation', /^(validate|check|verify)([A-Z]|$)/],
+  ['parsing', /^(parse|import)([A-Z]|$)/],
+  ['security', /^(hash|encrypt|decrypt|authenticate|login)([A-Z]|$)/],
+  ['calculation', /^(calculate|calc|compute)([A-Z]|$)/],
+];
+
+/** The kinds of work done in the code itself, as opposed to handed to another object. */
+function jobsIn(node: ts.Node, project: Project): Set<string> {
+  const jobs = new Set<string>();
+  for (const system of outsideSystems(node, project)) {
+    jobs.add(['a database', 'files'].includes(system) ? 'storage' : ['e-mail', 'messages'].includes(system) ? 'notification' : system);
+  }
+  let checks = 0;
+  let multiplies = false;
+  let sums = false;
+  walk(node, (n) => {
+    if (ts.isIfStatement(n)) {
+      const then = ts.isBlock(n.thenStatement) ? n.thenStatement.statements[0] : n.thenStatement;
+      if (then && ts.isThrowStatement(then)) checks++;
+    }
+    if (ts.isBinaryExpression(n)) {
+      if ([ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.AsteriskEqualsToken].includes(n.operatorToken.kind)) multiplies = true;
+      if (n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) sums = true;
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      const [first] = n.arguments;
+      if (n.expression.name.text === 'reduce') sums = true;
+      if (n.expression.name.text === 'split' && first && ts.isStringLiteralLike(first) && /^[\n,;\t]$/.test(first.text)) jobs.add('parsing');
+    }
+    if ((ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) && /<(\w+)[^<>]*>[\s\S]*<\/|<(h\d|p|ul|table|tr|div|html)>/.test(n.getText())) jobs.add('presentation');
+    if (ts.isIdentifier(n) && /^((node:)?crypto|bcrypt(js)?|jsonwebtoken|argon2)$/.test(project.packageOf(n) ?? '')) jobs.add('security');
+  });
+  if (checks >= 2) jobs.add('validation');
+  if (multiplies && sums) jobs.add('calculation');
+  return jobs;
+}
+
+export const mixedJobs = defineRule({
+  id: 'srp/mixed-jobs',
+  description: 'One class or function does not store, validate, calculate, present and notify all by itself',
+  severity: 'warn',
+  options: { max: 2 },
+  create({ options, project, report }) {
+    const check = (node: ts.Node, name: string, jobs: Set<string>) => {
+      if (jobs.size > options.max) report(node, name, `${name} does ${jobs.size} kinds of work itself: ${[...jobs].join(', ')}. Move each into its own unit and let ${name} call them`);
+    };
+    return {
+      class(c) {
+        if (c.isView) return;
+        const jobs = jobsIn(c.node, project);
+        for (const m of c.methods) for (const [job, names] of JOBS) if (names.test(m.name)) jobs.add(job);
+        check(c.node.name ?? c.node, c.name, jobs);
+      },
+      function(f) {
+        if (!f.isComponent) check(f.nameNode, f.name, jobsIn(f.node, project));
+      },
+    };
+  },
 });

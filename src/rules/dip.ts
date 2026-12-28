@@ -1,15 +1,16 @@
 import ts from 'typescript';
 import { ClassModel } from '../class-model.ts';
+import { outsideSystems } from '../packages.ts';
 import type { Project } from '../project.ts';
 import { defineRule } from '../types.ts';
 
-const COLLABORATOR = /(Service|Repository|Store|Controller|Manager|Gateway|Client|Mailer|Notifier|Sender|Publisher|Adapter|Provider|Logger|Api|Dao)$/;
+const COLLABORATOR = /(Service|Repository|Store|Controller|Manager|Gateway|Client|Mailer|Notifier|Sender|Publisher|Adapter|Provider|Logger|Api|Dao|Database|Connection|Storage|Queue)$/;
 
-/** `field = new X()` or `this.field = new X()`: the class picked its own collaborator and keeps it. */
-function isKeptInField(node: ts.NewExpression) {
+/** `return new X()`, also through `a ? new X() : …` and `x ?? new X()`. */
+function isHandedOut(node: ts.Node): boolean {
   const { parent } = node;
-  if (ts.isPropertyDeclaration(parent)) return true;
-  return ts.isBinaryExpression(parent) && ts.isPropertyAccessExpression(parent.left) && parent.left.expression.kind === ts.SyntaxKind.ThisKeyword;
+  if (ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === node)) return true;
+  return (ts.isConditionalExpression(parent) || ts.isParenthesizedExpression(parent) || ts.isBinaryExpression(parent)) && isHandedOut(parent);
 }
 
 export const noNewService = defineRule({
@@ -24,11 +25,10 @@ export const noNewService = defineRule({
       if (!declaration) return;
       const target = new ClassModel(declaration, project);
       const owner = ts.findAncestor(node, ts.isClassDeclaration);
-      const kept = Boolean(owner) && isKeptInField(node);
-      // A factory next to the class it makes is the right place for `new`, unless it keeps the result.
-      if (!kept && declaration.getSourceFile() === node.getSourceFile()) return;
+      // A factory next to the class it makes is the right place for `new`.
+      if (declaration.getSourceFile() === node.getSourceFile() && (!owner || isHandedOut(node))) return;
       // Without a framework, code outside classes is where the app gets wired together.
-      if (!target.isInjectable && !(owner && (target.isService || COLLABORATOR.test(target.name)))) return;
+      if (!target.isInjectable && !(owner && (target.isService || COLLABORATOR.test(target.name) || outsideSystems(declaration, project).size > 0))) return;
       if (owner && new RegExp(options.allowIn).test(owner.name?.text ?? '')) return;
       if (ts.findAncestor(node, (n) => ts.isPropertyAssignment(n) && n.name.getText() === 'useFactory')) return;
       report(node, target.name, `${target.name} is a service. Pass it in instead of creating it with new`);

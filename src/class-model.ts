@@ -64,6 +64,21 @@ export class ClassModel {
     return this.methods.find((m) => m.name === name);
   }
 
+  /** Declares it in any way, including `abstract` and without a body. */
+  declares(name: string) {
+    return this.node.members.some((m) => m.name?.getText() === name);
+  }
+
+  /** The declaration of a field that other code can write to, including `constructor(public x)`. */
+  openField(name: string): ts.PropertyDeclaration | ts.ParameterDeclaration | undefined {
+    const closed = [ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword];
+    const isOpen = (f: ts.Node) => !name.startsWith('_') && !name.startsWith('#') && !closed.some((k) => hasModifier(f, k));
+    const field = this.node.members.filter(ts.isPropertyDeclaration).find((f) => f.name.getText() === name);
+    if (field) return isOpen(field) ? field : undefined;
+    const parameters = this.node.members.filter(ts.isConstructorDeclaration).flatMap((m) => [...m.parameters]);
+    return parameters.find((p) => p.name.getText() === name && isOpen(p) && [ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.ReadonlyKeyword].some((k) => hasModifier(p, k)));
+  }
+
   /** What the class is given: constructor parameters and `inject()` fields. */
   get dependencies(): string[] {
     const params = this.node.members.filter(ts.isConstructorDeclaration).find((m) => m.body)?.parameters ?? [];

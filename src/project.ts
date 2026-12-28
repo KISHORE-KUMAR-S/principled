@@ -79,6 +79,13 @@ export class Project {
     return found;
   }
 
+  /** The project files that a file imports directly, as far as they fit in `maxChars`. */
+  neighboursOf(file: ts.SourceFile, maxChars = 40_000): ts.SourceFile[] {
+    const imported = new Set(this.importsOf(file).map((i) => this.resolveImport(i.specifier, file.fileName)));
+    let left = maxChars;
+    return this.files.filter((f) => f !== file && imported.has(this.relative(f.fileName)) && (left -= f.text.length) >= 0);
+  }
+
   /** The file an import specifier resolves to, relative to the project, if any. */
   resolveImport(specifier: string, fromFile: string): string | undefined {
     const found = ts.resolveModuleName(specifier, fromFile, this.#options, ts.sys).resolvedModule;

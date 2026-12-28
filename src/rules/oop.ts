@@ -1,7 +1,7 @@
 import ts from 'typescript';
-import { hasModifier, walk } from '../ast.ts';
+import { branchesIn, equality, hasModifier, isOnThis, walk, writesIn } from '../ast.ts';
 import { DATABASES } from '../packages.ts';
-import type { ClassModel } from '../class-model.ts';
+import { ClassModel } from '../class-model.ts';
 import type { Project } from '../project.ts';
 import { defineRule } from '../types.ts';
 
@@ -123,24 +123,47 @@ export const noInstanceofChain = defineRule({
   id: 'polymorphism/no-instanceof-chain',
   description: 'Behaviour is chosen by overriding, not by testing classes one by one',
   severity: 'warn',
-  options: { max: 2 },
-  create: ({ options, report }) => ({
-    node(node) {
-      if (!ts.isBlock(node) && !ts.isSourceFile(node)) return;
-      const tests = new Map<string, string[]>(); // tested value -> classes, for `else if` as well as one `if` after another
-      let first: ts.Statement | undefined;
-      for (const statement of node.statements) {
-        for (let n: ts.Statement | undefined = statement; n && ts.isIfStatement(n); n = n.elseStatement) {
-          const e = n.expression;
-          if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.InstanceOfKeyword) continue;
-          if (/(Error|Exception)$/.test(e.right.getText())) continue; // sorting errors by class is how catch works
-          first ??= statement;
-          tests.set(e.left.getText(), [...(tests.get(e.left.getText()) ?? []), e.right.getText()]);
+  options: { max: 2, maxOwn: 1 },
+  create({ options, project, report }) {
+    /** `x instanceof A`, `x.constructor.name === 'A'` or `'a' in x`, as { value: x, name: A }. */
+    const classTest = (e: ts.Expression) => {
+      if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
+        return { value: e.left.getText(), name: e.right.getText(), isOwn: project.declarationsOf(e.right).some((d) => project.isOwn(d)) };
+      }
+      if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.InKeyword) return { value: e.right.getText(), name: e.left.getText(), isOwn: false };
+      const sides = equality(e);
+      return sides?.left.getText().endsWith('.constructor.name') ? { value: sides.left.getText(), name: sides.right.getText(), isOwn: true } : undefined;
+    };
+    return {
+      node(node) {
+        if (!ts.isBlock(node) && !ts.isSourceFile(node)) return;
+        const tests = new Map<string, { at: ts.Node; names: string[]; allOwn: boolean }>();
+        for (const { test } of branchesIn(node)) {
+          const found = classTest(test);
+          if (!found || /(Error|Exception)$/.test(found.name)) continue; // sorting errors by class is how catch works
+          const group = tests.get(found.value) ?? { at: test, names: [], allOwn: true };
+          tests.set(found.value, { at: group.at, names: [...group.names, found.name], allOwn: group.allOwn && found.isOwn });
         }
-      }
-      for (const classes of tests.values()) {
-        if (classes.length > options.max) report(first ?? node, classes.join(), `Tests ${classes.length} classes in a row (${classes.join(', ')}). Give them a shared method instead`);
-      }
+        for (const { at, names, allOwn } of tests.values()) {
+          // Two of the project's own classes are enough: they can be given a method. Built-in ones can't.
+          if (names.length > (allOwn ? options.maxOwn : options.max)) report(at, names.join(), `Tests ${names.length} classes in a row (${names.join(', ')}). Give them a shared method instead`);
+        }
+      },
+    };
+  },
+});
+
+const HELPER = /(Logger|Utils?|Helper|Client|Connection|Database|Engine|Service|Repository|Mailer|Cache|Storage|Queue|Config|Printer|Formatter)$/;
+
+export const noExtendsForReuse = defineRule({
+  id: 'inheritance/no-extends-for-reuse',
+  description: 'A class does not extend a helper only to use its methods',
+  severity: 'warn',
+  options: {},
+  create: ({ report }) => ({
+    class(c) {
+      const kind = c.base?.name.match(HELPER)?.[1];
+      if (kind && !c.name.endsWith(kind)) report(c.node.name ?? c.node, c.name, `${c.name} extends ${c.base?.name}, but it isn't a kind of ${kind}. Keep one in a private field instead`);
     },
   }),
 });
@@ -161,10 +184,6 @@ export const noBuiltInExtends = defineRule({
   }),
 });
 
-const isPublic = (m: ts.PropertyDeclaration) =>
-  !ts.isPrivateIdentifier(m.name) && !m.name.getText().startsWith('_') &&
-  ![ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.ReadonlyKeyword].some((k) => hasModifier(m, k));
-
 export const noBypassedCheck = defineRule({
   id: 'encapsulation/no-bypassed-check',
   description: 'A field that a method checks before writing is not also writable from outside',
@@ -176,19 +195,17 @@ export const noBypassedCheck = defineRule({
       const reported = new Set<string>();
       for (const m of c.methods) {
         let throws = false;
-        const written: ts.MemberName[] = [];
         walk(m.body, (n) => {
           if (ts.isThrowStatement(n)) throws = true;
-          const isAssignment = ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
-          if (isAssignment && ts.isPropertyAccessExpression(n.left) && n.left.expression.kind === ts.SyntaxKind.ThisKeyword) written.push(n.left.name);
         });
         if (!throws) continue;
-        for (const name of written) {
-          const field = c.node.members.filter(ts.isPropertyDeclaration).find((f) => f.name.getText() === name.text);
-          const isOpen = field ? isPublic(field) : isPlainJsField(c, name);
-          if (!isOpen || reported.has(name.text)) continue;
-          reported.add(name.text);
-          report(field?.name ?? name, `${c.name}.${name.text}`, `${c.name}.${m.name} checks before it changes ${name.text}, but anyone can set ${name.text} directly. Make it private with a getter`);
+        for (const { target, kind } of writesIn(m.body)) {
+          const name = target.name.text;
+          const field = c.openField(name);
+          const isOpen = field ? kind === 'collection' || !hasModifier(field, ts.SyntaxKind.ReadonlyKeyword) : isPlainJsField(c, target.name);
+          if (!isOnThis(target) || !isOpen || reported.has(name)) continue;
+          reported.add(name);
+          report(field?.name ?? target.name, `${c.name}.${name}`, `${c.name}.${m.name} checks before it changes ${name}, but anyone can change ${name} directly. Make it private with a getter`);
         }
       }
     },
@@ -198,8 +215,30 @@ export const noBypassedCheck = defineRule({
 /** In JavaScript a field can exist only through `this.x = …`. */
 function isPlainJsField(c: ClassModel, name: ts.MemberName) {
   const inJs = /\.[cm]?jsx?$/.test(c.node.getSourceFile().fileName);
-  return inJs && !ts.isPrivateIdentifier(name) && !name.text.startsWith('_') && !c.methods.some((m) => m.name === name.text);
+  return inJs && !ts.isPrivateIdentifier(name) && !name.text.startsWith('_') && !c.declares(name.text);
 }
+
+export const noOutsideWrite = defineRule({
+  id: 'encapsulation/no-outside-write',
+  description: "Code outside a class does not change that class's fields",
+  severity: 'warn',
+  options: {},
+  create: ({ project, report }) => ({
+    file(file) {
+      for (const { target } of writesIn(file)) {
+        if (isOnThis(target) || target.expression.kind === ts.SyntaxKind.SuperKeyword) continue;
+        const owner = project.typeOf(target.expression).getSymbol()?.declarations?.find(ts.isClassDeclaration);
+        if (!owner || !project.isOwn(owner) || ts.findAncestor(target, ts.isClassDeclaration) === owner) continue;
+        const c = new ClassModel(owner, project);
+        // Data classes have no rules to protect, and frameworks set the inputs of components.
+        const hasBehaviour = c.methods.some((m) => ts.isMethodDeclaration(m.node));
+        const isField = c.openField(target.name.text) !== undefined;
+        if (c.isView || !hasBehaviour || !isField) continue;
+        report(target, `${c.name}.${target.name.text}`, `This changes ${c.name}.${target.name.text} from outside. Give ${c.name} a method that does it`);
+      }
+    },
+  }),
+});
 
 export const noLeakedCollection = defineRule({
   id: 'encapsulation/no-leaked-collection',

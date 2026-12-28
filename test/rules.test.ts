@@ -136,6 +136,32 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     bad: [['Map', file('class A extends Map {}')]],
     good: [['Error', file('class A extends Error {}')]],
   },
+  'srp/mixed-jobs': {
+    bad: [
+      ['by method names', file('class User { validate() { a(); } save() { b(); } sendWelcome() { c(); } }')],
+      ['by what a function does', file("import fs from 'node:fs'; function f(a) { if (!a) throw 1; if (a < 1) throw 2; let t = 0; t += a * 2; fs.writeFileSync('x', t); }", 'src/a.js')],
+    ],
+    good: [['hands the work over', file('class A { constructor(private v: V, private r: R, private m: M) {} run(x: X) { this.v.validate(x); this.r.save(x); this.m.send(x); } }')]],
+  },
+  'lsp/no-stricter-override': {
+    bad: [['a new check', file('class A { go(n: number) { return n; } } class B extends A { go(n: number) { if (n < 1) throw new Error(); return n; } }')]],
+    good: [['the same check', file('class A { go(n: number) { if (n < 0) throw new Error(); return n; } } class B extends A { go(n: number) { if (n < 1) throw new Error(); return n; } }')]],
+  },
+  'lsp/no-surprising-override': {
+    bad: [['changes more', file('class A { w = 0; h = 0; setW(n: number) { this.w = n; } setH(n: number) { this.h = n; } } class B extends A { setW(n: number) { this.w = n; this.h = n; } }')]],
+    good: [['its own field', file('class A { w = 0; setW(n: number) { this.w = n; } } class B extends A { x = 0; setW(n: number) { this.w = n; this.x = n; } }')]],
+  },
+  'inheritance/no-extends-for-reuse': {
+    bad: [['extends a logger', file('class Logger { log() {} } class Order extends Logger {}')]],
+    good: [['is a logger', file('class Logger { log() {} } class FileLogger extends Logger {}')]],
+  },
+  'encapsulation/no-outside-write': {
+    bad: [['assignment', file('class Account { balance = 0; pay() { x(); } } function f(a: Account) { a.balance -= 1; }')]],
+    good: [
+      ['data class', file('class Point { x = 0; } function f(p: Point) { p.x = 1; }')],
+      ['component input', file(`${angular}@Component({}) class Card { title = ''; go() {} } function f(c: Card) { c.title = 'x'; }`)],
+    ],
+  },
   'encapsulation/no-exposed-state': {
     bad: [
       ['public field', file(`${angular}@Injectable() class A { items = []; }`)],
