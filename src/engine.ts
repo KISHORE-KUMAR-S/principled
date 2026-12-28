@@ -5,9 +5,10 @@ import { ClassModel } from './class-model.ts';
 import { functionsIn } from './function-model.ts';
 import { Project } from './project.ts';
 
+export const openProject = (config: Config, cwd: string) => new Project({ cwd, paths: config.paths, ignore: config.ignore });
+
 /** Runs the configured rules and returns the problems, sorted by file and line. */
-export function lint(config: Config, cwd: string): { problems: Problem[]; fileCount: number } {
-  const project = new Project({ cwd, paths: config.paths, ignore: config.ignore });
+export function lint(config: Config, cwd: string, project = openProject(config, cwd)): { problems: Problem[]; fileCount: number } {
   const problems: Problem[] = [];
   const checks = config.rules.map(({ rule, severity, options }) =>
     rule.create({
@@ -37,12 +38,14 @@ export function lint(config: Config, cwd: string): { problems: Problem[]; fileCo
   }
   for (const check of checks) check.finish?.();
 
-  problems.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
+  problems.sort(byPlace);
   return { problems, fileCount: project.files.length };
 }
 
+export const byPlace = (a: Problem, b: Problem) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule);
+
 /** `pillarlint-disable [rules]` covers the file, `pillarlint-disable-next-line [rules]` the next line. */
-function isDisabled(file: ts.SourceFile, line: number, rule: string): boolean {
+export function isDisabled(file: ts.SourceFile, line: number, rule: string): boolean {
   const lines = file.text.split(/\r?\n/);
   const covers = (text: string | undefined, directive: string) => {
     const match = text?.match(new RegExp(`(?://|/\\*)\\s*${directive}(?![\\w-])([^*\\n]*)`));
