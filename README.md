@@ -8,17 +8,28 @@ It finds warning signs. It can't prove that a design is good, so treat a clean r
 
 ## Use it
 
-It isn't published to npm yet, so build it once and install it from this folder:
+It isn't published to npm yet, so make a package file here and add it to your project:
 
 ```sh
-cd /path/to/principled && npm install   # also builds dist/
+cd /path/to/principled && npm install     # also builds dist/
+npm pack --pack-destination /path/to/your-project/tools
 cd /path/to/your-project
-npm install --save-dev "/path/to/principled"
+npm install --save-dev ./tools/principled-0.1.0.tgz
 npx principled --init      # optional: writes principled.config.json
 npx principled
 ```
 
-Or add it to `package.json`:
+Commit the file in `tools/`, so your team and CI can install it too. For a new version, raise `version` in this project's `package.json` first, because npm remembers the contents of each version.
+
+If a Dockerfile copies only `package*.json` before `npm install`, also copy the package file, or the build fails:
+
+```dockerfile
+COPY package*.json ./
+COPY tools ./tools
+RUN npm install
+```
+
+Then add the commands to `package.json`:
 
 ```json
 "scripts": {
