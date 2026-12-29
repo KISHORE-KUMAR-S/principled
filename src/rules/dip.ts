@@ -1,3 +1,4 @@
+import path from "node:path";
 import ts from "typescript";
 import { ClassModel } from "../class-model.ts";
 import { isMethodMember, namedFunctions, walk } from "../ast.ts";
@@ -123,8 +124,11 @@ export const noNewService = defineRule({
   },
 });
 
+/** `./src/a`, `src/a` and `src/a/` are the same folder. */
+const asPrefix = (folder: string) => path.posix.normalize(`${folder}/`);
+
 const inside = (file: string, folder: string) =>
-  file.startsWith(folder.replace(/\/*$/, "/"));
+  file.startsWith(asPrefix(folder));
 
 /** Calls back with (node, from, to, specifier) for every import that stays inside the project. */
 type ImportVisitor = (
@@ -151,6 +155,7 @@ export const importBoundaries = defineRule<{
     "One folder does not import from another (does nothing until you set `forbid`)",
   severity: "error",
   options: { forbid: [] },
+  example: { forbid: [{ from: "src/shared", to: "src/features" }] },
   create: ({ options, project, report }) => ({
     file: eachImport(project, (node, from, to, specifier) => {
       const banned = options.forbid.find(
@@ -172,12 +177,13 @@ export const isolatedFolders = defineRule<{ folders: string[] }>({
     "Features side by side do not import from each other (does nothing until you set `folders`)",
   severity: "warn",
   options: { folders: [] },
+  example: { folders: ["src/features"] },
   create: ({ options, project, report }) => ({
     file: eachImport(project, (node, from, to, specifier) => {
       for (const parent of options.folders) {
         if (!inside(from, parent) || !inside(to, parent)) continue;
         const child = (f: string) =>
-          f.slice(parent.replace(/\/*$/, "/").length).split("/")[0];
+          f.slice(asPrefix(parent).length).split("/")[0];
         if (child(from) !== child(to))
           report(
             node,

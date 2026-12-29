@@ -37,6 +37,8 @@ export interface Rule<Options extends object = object> {
   severity: Severity;
   /** Default options. */
   options: Options;
+  /** Filled-in options, for a rule whose defaults are empty lists. It shows what belongs in them. */
+  example?: Options;
   create(context: RuleContext<Options>): Checks;
 }
 

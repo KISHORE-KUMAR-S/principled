@@ -17,13 +17,29 @@ export function saveBaseline(cwd: string, problems: Problem[]): void {
   );
 }
 
+function readCounts(file: string): Record<string, number> {
+  let counts: unknown;
+  try {
+    counts = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    // reported below, like any other content that isn't a baseline
+  }
+  const isBaseline =
+    typeof counts === "object" &&
+    counts !== null &&
+    !Array.isArray(counts) &&
+    Object.values(counts).every((n) => typeof n === "number");
+  if (!isBaseline)
+    throw new Error(
+      `${file} is not a baseline. Write it again with --save-baseline`,
+    );
+  return counts as Record<string, number>;
+}
+
 /** Drops the problems the baseline already knows about. */
 export function newProblems(cwd: string, problems: Problem[]): Problem[] {
   const file = path.join(cwd, BASELINE_FILE);
   if (!fs.existsSync(file)) return problems;
-  const left = JSON.parse(fs.readFileSync(file, "utf8")) as Record<
-    string,
-    number
-  >;
+  const left = readCounts(file);
   return problems.filter((p) => !(left[keyOf(p)] > 0 && left[keyOf(p)]--));
 }

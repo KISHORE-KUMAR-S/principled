@@ -81,8 +81,9 @@ function readChoices(values: Values, paths: string[]) {
   const { format: formatName, only } = values;
   if (!Object.hasOwn(formatters, formatName))
     throw new Error(`Unknown format "${formatName}"`);
-  const maxWarnings = Number(values["max-warnings"] ?? Infinity);
-  if (!(maxWarnings >= 0))
+  const { "max-warnings": limit = "Infinity" } = values;
+  const maxWarnings = Number(limit);
+  if (!(maxWarnings >= 0) || !limit.trim())
     throw new Error("--max-warnings needs a number, 0 or higher");
   if (only !== undefined && !isGroup(only))
     throw new Error(
