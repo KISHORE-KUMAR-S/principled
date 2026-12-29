@@ -61,17 +61,18 @@ Then add the commands to `package.json`:
 }
 ```
 
-| Command                        | What it does                                                                                  |
-| ------------------------------ | --------------------------------------------------------------------------------------------- |
-| `principled src/app`           | Checks one folder                                                                             |
-| `principled --rules`           | Lists the rules                                                                               |
-| `principled --save-baseline`   | Accepts today's problems, so later runs show only new ones                                    |
-| `principled --max-warnings 0`  | Fails on warnings too                                                                         |
-| `principled --only solid`      | Checks the SOLID principles only. `--only oop` checks the OOP concepts only                   |
-| `principled --format summary`  | A short "caveman" prompt for an AI agent: verify each problem, then fix the real ones         |
-| `principled --ai src/app/cart` | Also has Claude review each file (see below)                                                  |
-| `principled --format ai`       | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem |
-| `principled --format json`     | Output for other tools                                                                        |
+| Command                        | What it does                                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `principled src/app`           | Checks one folder                                                                               |
+| `principled src/app/user.ts`   | Checks one file. It misses problems that need other files, such as a class changed from outside |
+| `principled --rules`           | Lists the rules                                                                                 |
+| `principled --save-baseline`   | Accepts today's problems, so later runs show only new ones                                      |
+| `principled --max-warnings 0`  | Fails on warnings too                                                                           |
+| `principled --only solid`      | Checks the SOLID principles only. `--only oop` checks the OOP concepts only                     |
+| `principled --format summary`  | A short "caveman" prompt for an AI agent: verify each problem, then fix the real ones           |
+| `principled --ai src/app/cart` | Also has Claude review each file (see below)                                                    |
+| `principled --format ai`       | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem   |
+| `principled --format json`     | Output for other tools                                                                          |
 
 Exit codes: `0` passed, `1` problems found, `2` could not run.
 
@@ -309,7 +310,7 @@ These are the 100 most-starred TypeScript and JavaScript projects on GitHub, lea
 - All 158 errors from `abstraction/no-http-in-component` were reviewed the same way. 6 were false alarms: `fetch(dataUrl)` and similar calls, which convert data that is already in memory. From 0.1.2, the rule skips 5 of them, which leaves 153.
 - Of the warnings, Claude read a random sample of 345, from the 12 rules that give 90% of them. How often they were wrong depends on the rule: about 1 in 6 for `srp/function-size`, 1 in 3 for `ocp/no-type-chain` and 1 in 2 for `dip/no-new-service`. From 0.1.3, the most common causes are fixed. On 12 of these projects that took findings from 4,391 to 3,634, and on 10 projects outside this list from 6,440 to 5,865, with all errors still found. The table still shows the older counts.
 - The other errors are 227 of `lsp/no-refused-override`, 158 of `abstraction/no-http-in-component` and 7 of `abstraction/no-db-in-route`.
-- Very large projects can run out of memory. Checking one app or package at a time needs less.
+- Very large projects can run out of memory. Checking one app or package at a time needs less. From 0.2.0, minified files no longer take up memory, and a project that is still too large stops with exit code 2 and says what to do.
 - The projects' own dependencies weren't installed. With them, results can differ a little.
 - Up to three projects ran at the same time, so the times are rough.
 

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -368,7 +370,7 @@ test(
 test("one file nested too deeply doesn't stop the others", async (t) => {
   for (const deep of [
     "x" + "(y".repeat(5000) + ")".repeat(5000),
-    "function f(a) {" + "if (a) {".repeat(3000) + "}".repeat(3000) + "}",
+    "function f(a) {" + "if (a) {\n".repeat(3000) + "}\n".repeat(3000) + "}",
     "const s = " + Array(6000).fill("'a'").join("+"),
   ]) {
     const cwd = project(t, { "src/deep.ts": deep, "src/a.tsx": FETCHES });
@@ -396,4 +398,27 @@ test("does not pass when every file is skipped", async (t) => {
   );
   assert.equal(code, 2);
   assert.match(output, /every file is generated or copied/);
+});
+
+test("explains what to do when a project needs too much memory", (t) => {
+  const cwd = project(
+    t,
+    Object.fromEntries(
+      Array.from({ length: 150 }, (_, i) => [
+        `src/f${i}.ts`,
+        `export {};\n${"f(a,b,c);\n".repeat(4000)}`,
+      ]),
+    ),
+  );
+  const bin = new URL(
+    `../src/bin${path.extname(import.meta.url)}`,
+    import.meta.url,
+  );
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    ["--max-old-space-size=400", fileURLToPath(bin)],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(status, 2, stderr);
+  assert.match(stderr, /needs more memory[\s\S]*--max-old-space-size=1024/);
 });
