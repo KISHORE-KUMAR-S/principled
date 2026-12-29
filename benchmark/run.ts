@@ -29,15 +29,15 @@ if (!chosen.length) throw new Error("--split must be tune or held-out");
 const asking = { runs: Number(o.runs), parallel: Number(o.parallel) };
 
 /** `principled`, `principled@0.1.0`, `principled-ai`, `claude` (see --model) or a model such as `claude-haiku-5-5`. */
-function reviewerOf(name: string): {
+async function reviewerOf(name: string): Promise<{
   review: Reviewer;
   runs: number;
   parallel: number;
-} {
+}> {
   const once = { runs: 1, parallel: 1 };
   if (name === "principled") return { review: principled, ...once };
   if (name.startsWith("principled@"))
-    return { review: published(name.split("@")[1]), ...once };
+    return { review: await published(name.split("@")[1]), ...once };
   if (name === "principled-ai") return { review: principledAi(o), ...asking };
   if (name === "claude") return { review: claude(o), ...asking };
   if (name.startsWith("claude-"))
@@ -51,7 +51,7 @@ console.log(
 );
 const rows: Record<string, object> = {};
 for (const name of o.reviewer.split(",")) {
-  const { review, runs, parallel } = reviewerOf(name);
+  const { review, runs, parallel } = await reviewerOf(name);
   const results = await runAll(
     Array.from({ length: runs }, () => chosen).flat(),
     review,
