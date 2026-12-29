@@ -369,7 +369,8 @@ test("AI agents get no tools that change or send anything", async (t) => {
   });
   const gemini = fakeAgent(t, "gemini", REPLIES.gemini);
   await agentCli(cwd, "--agent", "gemini");
-  assert.match(gemini().args.join(" "), /--approval-mode plan/);
+  assert.match(gemini().args.join(" "), /--policy no-tools.toml/);
+  assert.deepEqual(gemini().files, ["no-tools.toml"]);
 });
 
 test("an agent given as a command keeps its arguments", async (t) => {
@@ -377,6 +378,17 @@ test("an agent given as a command keeps its arguments", async (t) => {
   const cwd = project(t, { "src/a.ts": "export {};" });
   await agentCli(cwd, "--agent", "my-agent --print  --model x");
   assert.deepEqual(call().args, ["--print", "--model", "x"]);
+});
+
+test("a missing AI agent does not keep the program waiting", (t) => {
+  const cwd = project(t, { "src/a.ts": "export {};" });
+  const bin = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [bin, "--ai", "--agent", "no-such-agent"],
+    { cwd, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(status, 2, stderr);
 });
 
 test("an AI agent that fails stops the run and says why", async (t) => {

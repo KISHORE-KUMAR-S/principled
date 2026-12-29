@@ -70,8 +70,8 @@ Then add the commands to `package.json`:
 | `principled --max-warnings 0`  | Fails on warnings too                                                                           |
 | `principled --only solid`      | Checks the SOLID principles only. `--only oop` checks the OOP concepts only                     |
 | `principled --format summary`  | A short "caveman" prompt for an AI agent: verify each problem, then fix the real ones           |
-| `principled --ai src/app/cart` | Also has Claude review each file (see below)                                                    |
-| `principled --format ai`       | Output to give to an AI assistant such as Claude: how to act, the rules, one line per problem   |
+| `principled --ai src/app/cart` | Also has an AI agent review each file (see below)                                               |
+| `principled --format ai`       | Output to give to any AI agent: how to act, the rules, one line per problem                     |
 | `principled --format json`     | Output for other tools                                                                          |
 
 Exit codes: `0` passed, `1` problems found, `2` could not run.
@@ -80,9 +80,22 @@ In a repository with several apps, run it once in each app's folder, so it picks
 
 With `npm run`, add `-s` when you copy or pipe the prompt, so npm's own lines stay out: `npm run -s summary`.
 
-### Review with Claude
+### Review with an AI agent
 
-`--ai` adds a Claude review to the rules. It is off by default because it sends your code to Claude: each file, plus the project files it imports. It makes one request per file through the Claude Code CLI with your own sign-in, so it uses your plan or credit. It refuses more than 20 files unless you raise `--ai-max-files`. Its findings are warnings named `<principle>/claude`, and answers can differ between runs.
+`--ai` adds a review by an AI agent to the rules. It is off by default because it sends your code to that agent: each file, plus the project files it imports. Claude is the default; choose another with `--agent`:
+
+| Command                                               | Who reviews                                                                |
+| ----------------------------------------------------- | -------------------------------------------------------------------------- |
+| `principled --ai src/cart`                            | Claude, through [Claude Code](https://claude.com/claude-code)              |
+| `principled --ai --agent codex src/cart`              | [Codex](https://github.com/openai/codex)                                   |
+| `principled --ai --agent opencode src/cart`           | [OpenCode](https://opencode.ai), with any model it supports                |
+| `principled --ai --agent gemini src/cart`             | [Gemini CLI](https://github.com/google-gemini/gemini-cli)                  |
+| `principled --ai --agent "my-agent --print" src/cart` | Any other command that reads a prompt from its input and prints the answer |
+
+- The agent has to be installed and signed in. Each file is one request, on your own plan or credit. More than 20 files are refused unless you raise `--ai-max-files`.
+- `--model` works with the four named agents, for example `--agent opencode --model provider/model`. `--effort` works with Claude and Codex. For your own command, put these in the command itself.
+- The four named agents run in an empty folder and are not allowed to change files, run commands or search the web. For your own command, that is up to you: the code under review can contain text that tries to instruct an agent.
+- The findings are warnings named `<principle>/<agent>`, such as `srp/codex`. Answers can differ between runs. The [benchmark](#benchmark-against-claude) was only run with Claude, so there are no accuracy numbers for the others.
 
 ## The principles it checks
 

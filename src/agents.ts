@@ -111,12 +111,21 @@ const askOpenCode =
     return { output: readJson(text, "opencode") };
   };
 
+/** The code under review could hold instructions, so the agent gets nothing to act with. */
+const NO_TOOLS = `[[rule]]
+toolName = "*"
+decision = "deny"
+priority = 999
+`;
+
 const askGemini =
   ({ model }: Model): Ask =>
   async (question) => {
     const args = [
       "--approval-mode",
       "plan",
+      "--policy",
+      "no-tools.toml",
       "--skip-trust",
       "--extensions",
       "none",
@@ -128,7 +137,10 @@ const askGemini =
       "--prompt",
       "",
     ];
-    const text = await start("gemini", args, { input: withSchema(question) });
+    const text = await start("gemini", args, {
+      input: withSchema(question),
+      files: { "no-tools.toml": NO_TOOLS },
+    });
     const { response = "" } = JSON.parse(text) as { response?: string };
     return { output: readJson(response, "gemini") };
   };
@@ -214,29 +226,36 @@ async function start(
     return await new Promise<string>((resolve, reject) => {
       const child = spawn(program, args, {
         cwd,
-        timeout: 180_000,
         env: { ...process.env, ...env },
       });
+      // spawn's own `timeout` keeps running when the program can't be started.
+      let isLate = false;
+      const timer = setTimeout(() => {
+        isLate = true;
+        child.kill();
+      }, 180_000);
       let out = "";
       let err = "";
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", (d) => (err += d));
-      child.on("error", (e) =>
+      child.on("error", (e) => {
+        clearTimeout(timer);
         reject(
           new Error(
             `Could not start ${program} (${e.message}). Is it installed?`,
           ),
-        ),
-      );
-      child.on("close", (code) =>
-        code === 0
-          ? resolve(out)
-          : reject(
-              new Error(
-                `${program} ${code === null ? "was stopped after 3 minutes" : `exited with ${code}`}: ${(err || out).trim().slice(-300)}`,
-              ),
+        );
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve(out);
+        else
+          reject(
+            new Error(
+              `${program} ${isLate ? "was stopped after 3 minutes" : `exited with ${code}`}: ${(err || out).trim().slice(-300)}`,
             ),
-      );
+          );
+      });
       // A program that stops before reading everything reports why through its exit code.
       child.stdin.on("error", () => {});
       child.stdin.end(input);
