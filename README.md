@@ -38,7 +38,7 @@ To use a version that isn't on npm, make a package file here and add that to you
 cd /path/to/principled && npm install     # also builds dist/
 npm pack --pack-destination /path/to/your-project/tools
 cd /path/to/your-project
-npm install --save-dev ./tools/principled-0.2.0.tgz
+npm install --save-dev ./tools/principled-0.2.1.tgz
 ```
 
 Commit the file in `tools/`, so your team and CI can install it too. For a new version, raise `version` in this project's `package.json` first, because npm remembers the contents of each version.
