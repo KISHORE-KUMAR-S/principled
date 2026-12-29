@@ -18,10 +18,42 @@ const SOURCE = /(?<!\.d|\.spec|\.test|\.min|\.config)\.[cm]?[jt]sx?$/;
 // A library's file copied into the project follows that library's design.
 const COPIED = /@license[\s\S]*Copyright (Google|Meta|Facebook|Microsoft)/;
 
+/** Far more than people write by hand, and well below what overflows the stack. */
+const MAX_DEPTH = 250;
+
+/** Without recursion, because it looks for what recursion can't handle. */
+function isTooDeep(text: string, name: string): boolean {
+  let level: ts.Node[];
+  try {
+    level = [ts.createSourceFile(name, text, ts.ScriptTarget.Latest)];
+  } catch (e) {
+    if (e instanceof RangeError) return true;
+    throw e;
+  }
+  for (let depth = 0; level.length; depth++) {
+    if (depth > MAX_DEPTH) return true;
+    const next: ts.Node[] = [];
+    for (const n of level) ts.forEachChild(n, (c) => void next.push(c));
+    level = next;
+  }
+  return false;
+}
+
+/** A file that is linted partly or not at all. */
+export interface Unchecked {
+  file: string;
+  line: number;
+  column: number;
+  message: string;
+}
+
 /** The files being linted, and the type information behind them. */
 export class Project {
   readonly cwd: string;
   readonly files: ts.SourceFile[];
+  /** What a clean result would otherwise hide. */
+  readonly unchecked: Unchecked[];
+  readonly skipsDeepFiles: boolean;
   readonly #options: ts.CompilerOptions;
   readonly #checker: ts.TypeChecker;
   readonly #own: Set<string>;
@@ -31,12 +63,16 @@ export class Project {
     cwd,
     paths,
     ignore,
+    skipDeepFiles = false,
   }: {
     cwd: string;
     paths: string[];
     ignore: string[];
+    /** Leaves out files nested so deeply that they overflow the stack. */
+    skipDeepFiles?: boolean;
   }) {
     this.cwd = cwd;
+    this.skipsDeepFiles = skipDeepFiles;
     this.#options = readCompilerOptions(cwd);
     const ignored = ignore.map((p) => path.resolve(cwd, p));
     const isIgnored = (file: string) =>
@@ -45,13 +81,59 @@ export class Project {
       ...new Set(paths.flatMap((p) => findSources(path.resolve(cwd, p)))),
     ].filter((f) => !isIgnored(f));
     this.#own = new Set(names.map(posix));
-    const program = ts.createProgram(names, this.#options);
+    const host = ts.createCompilerHost(this.#options);
+    const deep = new Set<string>();
+    if (skipDeepFiles) {
+      const read = host.getSourceFile.bind(host);
+      host.getSourceFile = (name, ...rest) => {
+        const text = ts.sys.readFile(name);
+        if (text === undefined || !isTooDeep(text, name))
+          return read(name, ...rest);
+        deep.add(name);
+        return undefined;
+      };
+    }
+    const program = ts.createProgram(names, this.#options, host);
     this.#checker = program.getTypeChecker();
     this.files = program
       .getSourceFiles()
       .filter(
         (f) => this.#own.has(f.fileName) && !COPIED.test(f.text.slice(0, 600)),
       );
+    this.unchecked = [
+      ...[...this.#own]
+        .filter((name) => !program.getSourceFile(name))
+        .map((name) => ({
+          file: this.relative(name),
+          line: 1,
+          column: 1,
+          message: deep.has(name)
+            ? "This file is nested too deeply to check. Split it, or add it to `ignore` if it is generated"
+            : "This file could not be read, so it was not checked. Fix its permissions, or add it to `ignore`",
+        })),
+      ...this.files.flatMap((f) => this.#syntaxError(program, f) ?? []),
+    ];
+  }
+
+  #syntaxError(
+    program: ts.Program,
+    file: ts.SourceFile,
+  ): Unchecked | undefined {
+    // 8000 to 8999 only say that a .js file uses TypeScript syntax.
+    const error = program
+      .getSyntacticDiagnostics(file)
+      .find((d) => d.code < 8000 || d.code > 8999);
+    if (!error) return undefined;
+    const { line, character } = file.getLineAndCharacterOfPosition(error.start);
+    const why = ts
+      .flattenDiagnosticMessageText(error.messageText, " ")
+      .replace(/\.\s*$/, "");
+    return {
+      file: this.relative(file.fileName),
+      line: line + 1,
+      column: character + 1,
+      message: `Syntax error (${why}), so problems in this file may be missed. Fix it, or add the file to \`ignore\``,
+    };
   }
 
   relative(file: string) {
@@ -90,6 +172,16 @@ export class Project {
       if (target && ts.isStringLiteralLike(target)) return target.text;
     }
     return undefined;
+  }
+
+  /** The package a name stands for as a whole: `import name from "x"` or `import * as name from "x"`. */
+  wholePackageOf(identifier: ts.Identifier): string | undefined {
+    const isWhole = this.#checker
+      .getSymbolAtLocation(identifier)
+      ?.declarations?.some(
+        (d) => ts.isImportClause(d) || ts.isNamespaceImport(d),
+      );
+    return isWhole ? this.packageOf(identifier) : undefined;
   }
 
   classOf(node: ts.Node | undefined): ts.ClassDeclaration | undefined {

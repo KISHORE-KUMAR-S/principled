@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { BASELINE_FILE, newProblems, saveBaseline } from "./baseline.ts";
 import { CONFIG_FILE, loadConfig, starterConfig } from "./config.ts";
 import { type Ask, askClaude, reviewWithClaude } from "./claude.ts";
-import { byPlace, isDisabled, lint, openProject } from "./engine.ts";
+import { byPlace, isDisabled, lint } from "./engine.ts";
 import { formatters } from "./formatters.ts";
 import { GROUPS, type Group, inGroup } from "./principles.ts";
 import type { Project } from "./project.ts";
@@ -115,8 +115,7 @@ async function check(choices: Choices, terminal: Terminal): Promise<number> {
   if (only)
     config.rules = config.rules.filter(({ rule }) => inGroup(rule.id, only));
   if (choices.paths.length) config.paths = choices.paths;
-  const project = openProject(config, cwd);
-  const { problems, fileCount } = lint(config, cwd, project);
+  const { problems, fileCount, project } = lint(config, cwd);
   if (fileCount === 0)
     throw new Error(`No source files found in: ${config.paths.join(", ")}`);
 

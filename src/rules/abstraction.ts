@@ -1,8 +1,21 @@
 import ts from "typescript";
 import { type NamedFunction, namedFunctions, some, walk } from "../ast.ts";
+import type { ClassModel } from "../class-model.ts";
 import { DATABASES, PRISMA_CLIENT, isVendor } from "../packages.ts";
 import { isRoute } from "../routes.ts";
 import { defineRule } from "../types.ts";
+
+const GLOBALS = ["window", "globalThis", "self"];
+
+/** Calls on an HTTP client that send nothing. */
+const SENDS_NOTHING = /^(isAxiosError|isCancel)$/;
+
+const isReactClass = (c: ClassModel) =>
+  c.node.heritageClauses?.some((h) =>
+    h.types.some((t) =>
+      /^(React\.)?(Pure)?Component$/.test(t.expression.getText()),
+    ),
+  );
 
 export const noHttpInComponent = defineRule({
   id: "abstraction/no-http-in-component",
@@ -10,37 +23,62 @@ export const noHttpInComponent = defineRule({
     "UI components do not send HTTP requests themselves (async Server Components may)",
   severity: "error",
   options: { clients: ["fetch", "axios", "ky"] },
-  create: ({ options, project, report }) => ({
-    class(c) {
-      if (c.isView && c.dependencies.includes("HttpClient"))
-        report(
-          c.node.name ?? c.node,
-          c.name,
-          `${c.name} uses HttpClient directly. Move the request into a service`,
-        );
-    },
-    function(f) {
-      if (!f.isComponent || f.isAsync) return;
-      walk(f.node, (n) => {
-        if (!ts.isCallExpression(n)) return;
-        const callee = ts.isPropertyAccessExpression(n.expression)
-          ? n.expression.expression
-          : n.expression;
-        if (!ts.isIdentifier(callee) || !options.clients.includes(callee.text))
-          return;
-        if (project.declarationsOf(callee).some((d) => project.isOwn(d)))
-          return; // the project's own wrapper
-        report(
-          n,
-          f.name,
-          `${f.name} calls ${callee.text} directly. Move the request into a hook or an API module`,
-        );
+  create({ options, project, report }) {
+    const isOwn = (name: ts.Node) =>
+      project.declarationsOf(name).some((d) => project.isOwn(d));
+
+    /** What a call sends its request with, if it sends one. */
+    const clientOf = (n: ts.Node): string | undefined => {
+      if (ts.isNewExpression(n))
+        return n.expression.getText() === "XMLHttpRequest" &&
+          !isOwn(n.expression)
+          ? "XMLHttpRequest"
+          : undefined;
+      if (!ts.isCallExpression(n)) return undefined;
+      const member = ts.isPropertyAccessExpression(n.expression)
+        ? n.expression.name.text
+        : undefined;
+      const callee = ts.isPropertyAccessExpression(n.expression)
+        ? n.expression.expression
+        : n.expression;
+      if (!ts.isIdentifier(callee) || isOwn(callee)) return undefined; // also the project's own wrapper
+      if (member === "fetch" && GLOBALS.includes(callee.text))
+        return options.clients.includes("fetch") ? "fetch" : undefined;
+      if (member && SENDS_NOTHING.test(member)) return undefined;
+      return [callee.text, project.wholePackageOf(callee)].find(
+        (name) => name && options.clients.includes(name),
+      );
+    };
+
+    const checkRequests = (component: ts.Node, name: string) =>
+      walk(component, (n) => {
+        const client = clientOf(n);
+        if (client)
+          report(
+            n,
+            name,
+            `${name} calls ${client} directly. Move the request into a hook or an API module`,
+          );
       });
-    },
-  }),
+
+    return {
+      class(c) {
+        if (c.isView && c.dependencies.includes("HttpClient"))
+          report(
+            c.node.name ?? c.node,
+            c.name,
+            `${c.name} uses HttpClient directly. Move the request into a service`,
+          );
+        if (isReactClass(c)) checkRequests(c.node, c.name);
+      },
+      function(f) {
+        if (f.isComponent && !f.isAsync) checkRequests(f.node, f.name);
+      },
+    };
+  },
 });
 
-/** The names in `import { a, type B } from …` or `const { a } = require(…)`; undefined when it takes the whole package. */
+/** The names in `import { a, type B } from …` `const { a } = require(…)` or `require(…).a`; undefined when it takes the whole package. */
 function namesTaken(
   node: ts.Node,
 ): { name: string; isType: boolean }[] | undefined {
@@ -53,7 +91,11 @@ function namesTaken(
       isType: e.isTypeOnly,
     }));
   }
-  const { parent } = node;
+  let { parent } = node;
+  while (ts.isAwaitExpression(parent) || ts.isParenthesizedExpression(parent))
+    parent = parent.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.name.text !== "then")
+    return [{ name: parent.name.text, isType: false }];
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isObjectBindingPattern(parent.name) ||
@@ -86,20 +128,18 @@ export const noDbInRoute = defineRule({
 
     /** A connection such as `export const db = new Pool()`, but not a repository built around one. */
     const isConnection = (d: ts.Declaration) => {
-      if (
-        !ts.isVariableDeclaration(d) ||
-        !d.initializer ||
-        !project.isOwn(d) ||
-        !usesDatabase(d.getSourceFile())
-      )
+      const value = ts.isVariableDeclaration(d)
+        ? d.initializer
+        : ts.isExportAssignment(d)
+          ? d.expression
+          : undefined;
+      if (!value || !project.isOwn(d) || !usesDatabase(d.getSourceFile()))
         return false;
-      if (
-        ts.isObjectLiteralExpression(d.initializer) ||
-        ts.isFunctionLike(d.initializer)
-      )
+      if (ts.isObjectLiteralExpression(value) || ts.isFunctionLike(value))
         return false;
       let fromPackage = false;
-      for (const part of [d.type, d.initializer]) {
+      const type = ts.isVariableDeclaration(d) ? d.type : undefined;
+      for (const part of [type, value]) {
         if (part)
           walk(part, (n) => {
             if (

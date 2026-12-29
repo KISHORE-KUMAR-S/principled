@@ -231,3 +231,68 @@ test("summary output is a prompt that lists every problem under its file", async
     /Nothing to do/,
   );
 });
+
+const FETCHES = "export function Card() { fetch('/x'); return <p/>; }\n";
+
+test("a directive inside a string or JSX text switches nothing off", async (t) => {
+  for (const text of [
+    `const help = \`\n/* principled-disable */\`;\n${FETCHES}`,
+    `const help = "// principled-disable";\n${FETCHES}`,
+    `export const Help = () => <p>\n// principled-disable\n</p>;\n${FETCHES}`,
+  ])
+    assert.equal((await cli(project(t, { "src/a.tsx": text }))).code, 1, text);
+});
+
+test("a directive in a JSX comment works", async (t) => {
+  const cwd = project(t, {
+    "src/a.tsx":
+      "export const Card = () => <p>\n{/* principled-disable-next-line abstraction/no-http-in-component */}\n{fetch('/x')}</p>;\n",
+  });
+  assert.equal((await cli(cwd)).code, 0);
+});
+
+test("a file that can't be parsed fails, unless it is ignored", async (t) => {
+  const files = {
+    "src/a.tsx": `const s = \`oops;\n${FETCHES}`,
+    "src/b.ts": BAD,
+  };
+  const { code, output } = await cli(project(t, files));
+  assert.equal(code, 1);
+  assert.match(output, /src\/a\.tsx[\s\S]*not-checked/);
+  const ignored = {
+    ...files,
+    "principled.config.json": '{"ignore":["src/a.tsx"]}',
+  };
+  assert.equal((await cli(project(t, ignored))).code, 0);
+});
+
+test("type annotations in a .js file are no syntax error", async (t) => {
+  const cwd = project(t, { "src/a.js": "export const a: number = 1;\n" });
+  assert.equal((await cli(cwd)).code, 0);
+});
+
+test(
+  "a file that can't be read fails",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  async (t) => {
+    const cwd = project(t, { "src/a.ts": "export {};", "src/b.ts": BAD });
+    fs.chmodSync(path.join(cwd, "src/b.ts"), 0);
+    const { code, output } = await cli(cwd);
+    assert.equal(code, 1);
+    assert.match(output, /src\/b\.ts[\s\S]*not-checked/);
+  },
+);
+
+test("one file nested too deeply doesn't stop the others", async (t) => {
+  for (const deep of [
+    "x" + "(y".repeat(5000) + ")".repeat(5000),
+    "function f(a) {" + "if (a) {".repeat(3000) + "}".repeat(3000) + "}",
+    "const s = " + Array(6000).fill("'a'").join("+"),
+  ]) {
+    const cwd = project(t, { "src/deep.ts": deep, "src/a.tsx": FETCHES });
+    const { code, output } = await cli(cwd);
+    assert.equal(code, 1);
+    assert.match(output, /src\/deep\.ts[\s\S]*not-checked/);
+    assert.match(output, /src\/a\.tsx[\s\S]*no-http-in-component/);
+  }
+});

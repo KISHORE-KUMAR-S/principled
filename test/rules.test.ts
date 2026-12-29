@@ -1276,6 +1276,41 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "abstraction/no-http-in-component": {
     bad: [
       [
+        "window.fetch",
+        file(
+          "export function Card() { window.fetch('/x'); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "globalThis.fetch",
+        file(
+          "export function Card() { globalThis.fetch('/x'); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "axios under another name",
+        file(
+          "import http from 'axios'; export function Card() { http.get('/x'); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "XMLHttpRequest",
+        file(
+          "export function Card() { const r = new XMLHttpRequest(); r.open('GET', '/x'); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "React class component",
+        file(
+          "export class Card extends React.Component { componentDidMount() { fetch('/x'); } render() { return <p/>; } }",
+          "src/a.tsx",
+        ),
+      ],
+      [
         "Angular",
         file(`${angular}@Component({}) class A { http = inject(HttpClient); }`),
       ],
@@ -1296,6 +1331,27 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     ],
     good: [
       [
+        "checks an axios error",
+        file(
+          "import axios from 'axios'; export function Card() { if (axios.isAxiosError(e)) x(); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "an own object with a fetch method",
+        file(
+          "export function Card() { store.fetch('/x'); return <p/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "a class that is not a component",
+        file(
+          "export class Api extends Base { load() { return fetch('/x'); } }",
+          "src/a.tsx",
+        ),
+      ],
+      [
         "Next.js Server Component",
         file(
           "export default async function Page() { await fetch('/x'); return <p/>; }",
@@ -1307,6 +1363,68 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   },
   "abstraction/no-db-in-route": {
     bad: [
+      [
+        "Prisma client through import().then()",
+        file(
+          "export async function GET() { return import('@prisma/client').then((m) => new m.PrismaClient()); }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "postgres",
+        file(
+          "import { sql } from 'postgres'; export async function GET() { sql; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "node:sqlite",
+        file(
+          "import { sql } from 'node:sqlite'; export async function GET() { sql; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "@vercel/postgres",
+        file(
+          "import { sql } from '@vercel/postgres'; export async function GET() { sql; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "kysely",
+        file(
+          "import { sql } from 'kysely'; export async function GET() { sql; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "@neondatabase/serverless",
+        file(
+          "import { sql } from '@neondatabase/serverless'; export async function GET() { sql; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "Prisma client through import()",
+        file(
+          "export async function GET() { const { PrismaClient } = await import('@prisma/client'); new PrismaClient(); }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "connection as a default export",
+        {
+          "src/db.ts":
+            "import { PrismaClient } from '@prisma/client'; export default new PrismaClient();",
+          "app/api/users/route.ts":
+            "import db from '../../../src/db'; export async function GET() { db; }",
+        },
+      ],
+      [
+        "a server named api",
+        file("import { Pool } from 'pg'; api.get('/users', (req, res) => {});"),
+      ],
       [
         "Prisma client given to a controller",
         file(
@@ -1367,6 +1485,24 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "Prisma enum through import()",
+        file(
+          "export async function GET() { const { Role } = await import('@prisma/client'); return Role.ADMIN; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "one Prisma enum through require()",
+        file(
+          "const Role = require('@prisma/client').Role; export async function GET() { return Role.ADMIN; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "an HTTP client named api",
+        file("import { Pool } from 'pg'; api.post('/users', body);"),
+      ],
       [
         "Prisma enums and record types",
         file(

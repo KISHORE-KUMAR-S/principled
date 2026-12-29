@@ -5,16 +5,53 @@ import { ClassModel } from "./class-model.ts";
 import { functionsIn } from "./function-model.ts";
 import { Project } from "./project.ts";
 
-export const openProject = (config: Config, cwd: string) =>
-  new Project({ cwd, paths: config.paths, ignore: config.ignore });
+/** Not a rule, so it can't be switched off: a clean result has to mean that everything was checked. */
+const NOT_CHECKED = "not-checked";
 
-/** Runs the configured rules and returns the problems, sorted by file and line. */
+const isOverflow = (e: unknown) => e instanceof RangeError;
+
+export function openProject(config: Config, cwd: string): Project {
+  const settings = { cwd, paths: config.paths, ignore: config.ignore };
+  try {
+    return new Project(settings);
+  } catch (e) {
+    if (!isOverflow(e)) throw e;
+    return new Project({ ...settings, skipDeepFiles: true });
+  }
+}
+
+export interface Result {
+  problems: Problem[];
+  fileCount: number;
+  /** Not always the one that was passed in: see `lint`. */
+  project: Project;
+}
+
+/** Runs the configured rules and returns the problems, sorted by file and line. If a file overflows the stack, it starts again without the deeply nested ones. */
 export function lint(
   config: Config,
   cwd: string,
   project = openProject(config, cwd),
-): { problems: Problem[]; fileCount: number } {
-  const problems: Problem[] = [];
+): Result {
+  try {
+    return runRules(config, project);
+  } catch (e) {
+    if (!isOverflow(e) || project.skipsDeepFiles) throw e;
+    const { paths, ignore } = config;
+    return runRules(
+      config,
+      new Project({ cwd, paths, ignore, skipDeepFiles: true }),
+    );
+  }
+}
+
+function runRules(config: Config, project: Project): Result {
+  const problems: Problem[] = project.unchecked.map((u) => ({
+    ...u,
+    rule: NOT_CHECKED,
+    severity: "error",
+    symbol: "file",
+  }));
   const checks = config.rules.map(({ rule, severity, options }) =>
     rule.create({
       options,
@@ -54,7 +91,10 @@ export function lint(
   for (const check of checks) check.finish?.();
 
   problems.sort(byPlace);
-  return { problems, fileCount: project.files.length };
+  const isMissing = (file: string) =>
+    !project.files.some((f) => project.relative(f.fileName) === file);
+  const missing = project.unchecked.filter((u) => isMissing(u.file)).length;
+  return { problems, fileCount: project.files.length + missing, project };
 }
 
 export const byPlace = (a: Problem, b: Problem) =>
@@ -62,26 +102,47 @@ export const byPlace = (a: Problem, b: Problem) =>
   a.line - b.line ||
   a.rule.localeCompare(b.rule);
 
+const DIRECTIVE =
+  /(?:\/\/|\/\*)\s*principled-disable(-next-line)?(?![\w-])([^*\r\n]*)/g;
+
+/** Text that only looks like a comment: it is inside a string, a template, JSX text or a regular expression. */
+function isInText(file: ts.SourceFile, position: number): boolean {
+  let node: ts.Node = file;
+  for (;;) {
+    const child: ts.Node | undefined = ts.forEachChild(node, (c) =>
+      c.getStart(file) <= position && position < c.end ? c : undefined,
+    );
+    if (!child) break;
+    node = child;
+  }
+  return (
+    ts.isStringLiteralLike(node) ||
+    ts.isTemplateHead(node) ||
+    ts.isTemplateMiddleOrTemplateTail(node) ||
+    ts.isJsxText(node) ||
+    ts.isRegularExpressionLiteral(node)
+  );
+}
+
 /** `principled-disable [rules]` covers the file, `principled-disable-next-line [rules]` the next line. */
 export function isDisabled(
   file: ts.SourceFile,
   line: number,
   rule: string,
 ): boolean {
-  const lines = file.text.split(/\r?\n/);
-  const covers = (text: string | undefined, directive: string) => {
-    const match = text?.match(
-      new RegExp(`(?://|/\\*)\\s*${directive}(?![\\w-])([^*\\n]*)`),
-    );
-    if (!match) return false;
-    const listed = match[1]
+  for (const match of file.text.matchAll(DIRECTIVE)) {
+    const [, nextLine, rest] = match;
+    const listed = rest
       .split("--")[0]
       .split(/[\s,]+/)
       .filter(Boolean);
-    return listed.length === 0 || listed.includes(rule);
-  };
-  return (
-    covers(lines[line - 1], "principled-disable-next-line") ||
-    lines.some((l) => covers(l, "principled-disable"))
-  );
+    if (listed.length && !listed.includes(rule)) continue;
+    if (
+      nextLine &&
+      file.getLineAndCharacterOfPosition(match.index).line !== line - 1
+    )
+      continue;
+    if (!isInText(file, match.index)) return true;
+  }
+  return false;
 }
