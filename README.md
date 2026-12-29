@@ -286,6 +286,19 @@ Written in TypeScript. The tests and benchmark run the source directly, which ne
 
 GitHub Actions checks every push on Node 24 and Node 20 (`.github/workflows/check.yml`).
 
+### Release
+
+With everything committed on `main`:
+
+```sh
+npm version patch        # or minor, or major: raises the version, commits and tags it
+git push --follow-tags
+```
+
+The tag starts `.github/workflows/release.yml`. It runs all the checks, publishes to npm and writes a GitHub release. If a check fails, nothing is published.
+
+npm accepts this without a token, because the package lists `release.yml` in this repository as its trusted publisher (npmjs.com, package settings).
+
 ## Licence
 
 [MIT](LICENSE)
