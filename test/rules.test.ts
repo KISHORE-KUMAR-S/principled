@@ -1383,6 +1383,42 @@ ${"<path/>\n".repeat(120)}</svg>;
   "ocp/no-type-chain": {
     bad: [
       [
+        "data types with one of its own",
+        file(
+          "function f(type) { if (type === 'string') { f0(); } else if (type === 'number') { f1(); } else if (type === 'boolean') { f2(); } else if (type === 'currency') { f3(); } }",
+        ),
+      ],
+      [
+        "changes with one of its own",
+        file(
+          "function f(action) { if (action === 'create') { f0(); } else if (action === 'update') { f1(); } else if (action === 'delete') { f2(); } else if (action === 'archive') { f3(); } }",
+        ),
+      ],
+      [
+        "names from two fixed sets",
+        file(
+          "function f(type) { if (type === 'left') { f0(); } else if (type === 'right') { f1(); } else if (type === 'day') { f2(); } else if (type === 'month') { f3(); } }",
+        ),
+      ],
+      [
+        "a library's field that takes any text",
+        {
+          "node_modules/lib/package.json":
+            '{"name":"lib","version":"1.0.0","types":"index.d.ts"}',
+          "node_modules/lib/index.d.ts":
+            "export interface Part { type: string; }",
+          "src/a.ts":
+            "import type { Part } from 'lib'; declare function f0(): void, f1(): void, f2(): void, f3(): void; export function f(part: Part) { if (part.type === 'text') { f0(); } else if (part.type === 'call') { f1(); } else if (part.type === 'result') { f2(); } else if (part.type === 'step') { f3(); } }",
+        },
+      ],
+      [
+        "kinds of its own that end like syntax",
+        file(
+          "function f(kind) { if (kind === 'bankStatement') { f0(); } else if (kind === 'invoice') { f1(); } else if (kind === 'receipt') { f2(); } else if (kind === 'letter') { f3(); } }",
+        ),
+      ],
+
+      [
         "creates something and does more",
         file(
           "function f(kind) { switch (kind) { case 'a': log(); return createA(); case 'b': log(); return createB(); case 'c': log(); return createC(); } }",
@@ -1420,6 +1456,74 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "the basic data types",
+        file(
+          "function f(type) { if (type === 'string') { f0(); } else if (type === 'number') { f1(); } else if (type === 'integer') { f2(); } else if (type === 'boolean') { f3(); } else if (type === 'array') { f4(); } }",
+        ),
+      ],
+      [
+        "log levels",
+        file(
+          "function f(level, m) { switch (level) { case 'error': f0(); break; case 'warn': f1(); break; case 'info': f2(); break; case 'debug': f3(); break; } }",
+        ),
+      ],
+      [
+        "create, read, update and delete",
+        file(
+          "function f(action) { if (action === 'create') { f0(); } else if (action === 'read') { f1(); } else if (action === 'update') { f2(); } else if (action === 'delete') { f3(); } }",
+        ),
+      ],
+      [
+        "units of time",
+        file(
+          "function f(unit) { if (unit === 'hours') { f0(); } else if (unit === 'days') { f1(); } else if (unit === 'months') { f2(); } else if (unit === 'years') { f3(); } }",
+        ),
+      ],
+      [
+        "alignments",
+        file(
+          "function f(align) { if (align === 'left') { f0(); } else if (align === 'center') { f1(); } else if (align === 'right') { f2(); } else if (align === 'justify') { f3(); } }",
+        ),
+      ],
+      [
+        "operating systems",
+        file(
+          "function f(platform) { if (platform === 'win32') { f0(); } else if (platform === 'darwin') { f1(); } else if (platform === 'linux') { f2(); } else if (platform === 'android') { f3(); } }",
+        ),
+      ],
+      [
+        "the nodes of a syntax tree",
+        file(
+          "function f(node) { if (node.type === 'Identifier') { f0(); } else if (node.type === 'ObjectPattern') { f1(); } else if (node.type === 'ArrayPattern') { f2(); } else if (node.type === 'RestElement') { f3(); } }",
+        ),
+      ],
+      [
+        "the nodes of a syntax tree, as an enum",
+        file(
+          "function f(node) { switch (node.type) { case T.JSXElement: f0(); break; case T.CallExpression: f1(); break; case T.ReturnStatement: f2(); break; } }",
+        ),
+      ],
+      [
+        "kinds that a library defines",
+        {
+          "node_modules/lib/package.json":
+            '{"name":"lib","version":"1.0.0","types":"index.d.ts"}',
+          "node_modules/lib/index.d.ts":
+            "export interface Part { type: 'text' | 'call' | 'result' | 'step'; }",
+          "src/a.ts":
+            "import type { Part } from 'lib'; declare function f0(): void, f1(): void, f2(): void, f3(): void; export function f(part: Part) { if (part.type === 'text') { f0(); } else if (part.type === 'call') { f1(); } else if (part.type === 'result') { f2(); } else if (part.type === 'step') { f3(); } }",
+        },
+      ],
+      [
+        "a test with its own ending",
+        {
+          "src/a.servertest.ts":
+            "function f(size) { if (size === 's') { f0(); } else if (size === 'm') { f1(); } else if (size === 'l') { f2(); } else if (size === 'x') { f3(); } }",
+          "src/b.ts": "export const b = 1;",
+        },
+      ],
+
       [
         "one kind, with different conditions",
         file(

@@ -90,7 +90,7 @@ export const noTypeChain = defineRule({
       const name = value.getText();
       if (/^(req|request|ctx\.req|options|init|config)\.method$/.test(name))
         return;
-      if (names.every((n) => FIXED_NAME.test(n))) return;
+      if (isFixedSet(names) || isLibraryKind(value, project)) return;
       // Several branches for one name, each with another condition, are not several kinds.
       const kinds = new Set(names).size;
       const others = isSwitch ? 0 : bodies.length - names.length;
@@ -155,9 +155,44 @@ export const noTypeChain = defineRule({
   },
 });
 
-/** HTTP has a fixed set of methods, and so have the values of a language. */
-const FIXED_NAME =
-  /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|true|false|null|undefined)$/;
+/** Sets that no project adds a kind to. */
+const FIXED_SETS = [
+  /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/,
+  /^(true|false|null|undefined)$/,
+  /^(string|text|number|integer|bigint|float|double|decimal|boolean|object|array|json|null|undefined|date|time|date-?time|timestamp)$/i,
+  /^(trace|debug|verbose|log|info|success|warn|warning|error|fatal)$/i,
+  /^(create|read|update|delete)$/i,
+  /^(millisecond|second|minute|hour|day|week|month|quarter|year)s?$/i,
+  /^(left|center|middle|right|top|bottom|justify)$/i,
+  /^h[1-6]$/i,
+  /^(win32|darwin|linux|android|freebsd|openbsd|sunos|aix)$/,
+  /^(x64|ia32|arm|arm64|riscv64|s390x|ppc64|loong64|mips|mipsel)$/,
+];
+
+/** `CallExpression` and `JSXElement`: the grammar of a language decides which nodes there are. */
+const SYNTAX_NODE =
+  /^(TS|JSX)?([A-Z][A-Za-z]*)?(Expression|Statement|Declaration|Declarator|Pattern|Identifier|Literal|JSXElement|JSXFragment)$/;
+
+const isFixedSet = (names: string[]) => {
+  const last = names.map((n) => n.split(".").at(-1) ?? n);
+  return (
+    last.some((n) => SYNTAX_NODE.test(n)) ||
+    FIXED_SETS.some((set) => last.every((n) => set.test(n)))
+  );
+};
+
+/** A library says which kinds `part.type` can be, so the project can't add one. */
+function isLibraryKind(value: ts.Expression, project: Project): boolean {
+  if (!ts.isPropertyAccessExpression(value)) return false;
+  const declarations = project.declarationsOf(value.name);
+  return (
+    declarations.length > 0 &&
+    declarations.every((d) =>
+      d.getSourceFile().fileName.includes("/node_modules/"),
+    ) &&
+    project.declaredTypeOf(value).isUnion()
+  );
+}
 
 const textOf = (name: ts.Expression) =>
   ts.isStringLiteralLike(name) ? name.text : name.getText();

@@ -14,7 +14,9 @@ const SKIPPED_DIRS = new Set([
   "__tests__",
   "__mocks__",
 ]);
-const SOURCE = /(?<!\.d|\.spec|\.test|\.stories|\.min|\.config)\.[cm]?[jt]sx?$/;
+// Tests often have a longer ending: `.e2e-spec.ts`, `.servertest.ts`.
+const SOURCE =
+  /(?<!\.d|\.[\w-]*(spec|test|e2e)|\.stories|\.min|\.config)\.[cm]?[jt]sx?$/;
 
 // A library's file copied into the project follows that library's design.
 const COPIED = /@license[\s\S]*Copyright (Google|Meta|Facebook|Microsoft)/;
