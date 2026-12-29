@@ -267,6 +267,132 @@ Of the 13 findings from the rules, 5 were in neither review by Claude. The answe
 - `--ai` closes that gap, because it asks Claude.
 - The samples are short and written by Claude, which favours Claude. The real-code set is small, so read its percentages as rough.
 
+### 100 popular open-source projects
+
+This shows how the rules behave on code they weren't written for. It says nothing about which project is better: findings are warning signs, not bugs, and they weren't checked one by one, so some are false alarms.
+
+These are the 100 most-starred TypeScript and JavaScript projects on GitHub, leaving out archived ones and those with fewer than 20 source files. Each was checked with the default settings on 2026-12-29, at commit `fb83b31` of principled.
+
+|                          |                                                       |
+| ------------------------ | ----------------------------------------------------- |
+| Finished                 | 93 of 100                                             |
+| Source files in those 93 | 246,410                                               |
+| Errors                   | 825, of which 442 are files that couldn't be parsed   |
+| Warnings                 | 54,511, of which 19,142 are from `srp/function-size`  |
+| Projects without errors  | 42                                                    |
+| Did not finish           | 6 crashed or ran out of memory, 1 took over 3 minutes |
+
+- Of the 442 files that couldn't be parsed, 323 are in React, which is written in Flow. principled reads TypeScript and JavaScript only. Another 71 are in Angular, mostly from its compiler's test cases.
+- The other errors are 218 of `lsp/no-refused-override`, 158 of `abstraction/no-http-in-component` and 7 of `abstraction/no-db-in-route`.
+- Very large projects can run out of memory. Checking one app or package at a time needs less.
+- The projects' own dependencies weren't installed. With them, results can differ a little.
+- Up to three projects ran at the same time, so the times are rough.
+
+Results for all 100 projects, most stars first:
+
+|   # | Project                                                                                     | Source files | Errors | Warnings | Time                         |
+| --: | ------------------------------------------------------------------------------------------- | -----------: | -----: | -------: | ---------------------------- |
+|   1 | [morluto/rea](https://github.com/morluto/rea)                                               |        5,357 |      2 |    2,195 | 40 s                         |
+|   2 | [freeCodeCamp/freeCodeCamp](https://github.com/freeCodeCamp/freeCodeCamp)                   |          808 |      6 |       95 | 6 s                          |
+|   3 | [openclaw/openclaw](https://github.com/openclaw/openclaw)                                   |       34,719 |      – |        – | Out of memory at 4 GB        |
+|   4 | [affaan-m/ECC](https://github.com/affaan-m/ECC)                                             |          638 |      0 |      299 | 8 s                          |
+|   5 | [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)             |        5,858 |     47 |    1,794 | 42 s                         |
+|   6 | [react/react](https://github.com/react/react)                                               |        1,956 |    323 |      699 | 16 s                         |
+|   7 | [firecrawl/firecrawl](https://github.com/firecrawl/firecrawl)                               |          288 |      0 |      180 | 5 s                          |
+|   8 | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)                       |           30 |      0 |       23 | 3 s                          |
+|   9 | [stablyai/orca](https://github.com/stablyai/orca)                                           |       43,859 |      – |        – | Out of memory at 4 GB        |
+|  10 | [n8n-io/n8n](https://github.com/n8n-io/n8n)                                                 |       18,073 |      3 |    5,128 | 118 s                        |
+|  11 | [vuejs/vue](https://github.com/vuejs/vue)                                                   |          264 |      0 |       52 | 3 s                          |
+|  12 | [trekhleb/javascript-algorithms](https://github.com/trekhleb/javascript-algorithms)         |          182 |      1 |        2 | 2 s                          |
+|  13 | [microsoft/vscode](https://github.com/microsoft/vscode)                                     |       11,313 |      – |        – | Out of memory at 4 GB        |
+|  14 | [CyC2018/CS-Notes](https://github.com/CyC2018/CS-Notes)                                     |          203 |      0 |        2 | 1 s                          |
+|  15 | [twbs/bootstrap](https://github.com/twbs/bootstrap)                                         |           88 |      0 |       23 | 2 s                          |
+|  16 | [anthropics/claude-code](https://github.com/anthropics/claude-code)                         |        3,322 |      0 |       20 | 3 s                          |
+|  17 | [airbnb/javascript](https://github.com/airbnb/javascript)                                   |           28 |      0 |        0 | 1 s                          |
+|  18 | [iptv-org/iptv](https://github.com/iptv-org/iptv)                                           |           55 |      0 |       29 | 1 s                          |
+|  19 | [garrytan/gstack](https://github.com/garrytan/gstack)                                       |        1,303 |      0 |      919 | 29 s                         |
+|  20 | [yangshun/tech-interview-handbook](https://github.com/yangshun/tech-interview-handbook)     |          341 |      2 |       17 | 2 s                          |
+|  21 | [vercel/next.js](https://github.com/vercel/next.js)                                         |       22,923 |     19 |    2,041 | 61 s                         |
+|  22 | [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw)                           |          650 |      3 |      280 | 11 s                         |
+|  23 | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill)                             |          714 |      0 |      358 | 18 s                         |
+|  24 | [shadcn-ui/ui](https://github.com/shadcn-ui/ui)                                             |        4,326 |      1 |      193 | 19 s                         |
+|  25 | [earendil-works/pi](https://github.com/earendil-works/pi)                                   |        4,885 |      3 |    1,414 | 55 s                         |
+|  26 | [Chalarangelo/30-seconds-of-code](https://github.com/Chalarangelo/30-seconds-of-code)       |           90 |      0 |        8 | 2 s                          |
+|  27 | [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents)             |          177 |      0 |       67 | 4 s                          |
+|  28 | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills)                       |           38 |      0 |        6 | 1 s                          |
+|  29 | [paperclipai/paperclip](https://github.com/paperclipai/paperclip)                           |        9,400 |      – |        – | Out of memory at 4 GB        |
+|  30 | [immich-app/immich](https://github.com/immich-app/immich)                                   |          918 |      1 |      298 | 10 s                         |
+|  31 | [thedotmack/claude-mem](https://github.com/thedotmack/claude-mem)                           |        1,921 |      2 |    1,343 | 42 s                         |
+|  32 | [mrdoob/three.js](https://github.com/mrdoob/three.js)                                       |        1,756 |      4 |    1,204 | 40 s                         |
+|  33 | [nodejs/node](https://github.com/nodejs/node)                                               |       24,459 |      – |        – | Stopped after 3 minutes      |
+|  34 | [supabase/supabase](https://github.com/supabase/supabase)                                   |        7,778 |     18 |      739 | 44 s                         |
+|  35 | [pingdotgg/t3code](https://github.com/pingdotgg/t3code)                                     |        7,234 |      6 |    1,896 | 58 s                         |
+|  36 | [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes)                         |        3,602 |      – |        – | Out of memory at 4 GB        |
+|  37 | [tt-a1i/archify](https://github.com/tt-a1i/archify)                                         |          675 |      0 |      603 | 49 s                         |
+|  38 | [nexu-io/open-design](https://github.com/nexu-io/open-design)                               |        2,421 |     60 |    1,394 | 48 s                         |
+|  39 | [google-gemini/gemini-cli](https://github.com/google-gemini/gemini-cli)                     |        1,265 |      1 |      777 | 18 s                         |
+|  40 | [axios/axios](https://github.com/axios/axios)                                               |          115 |      0 |       17 | 2 s                          |
+|  41 | [microsoft/playwright](https://github.com/microsoft/playwright)                             |          956 |     20 |      680 | 17 s                         |
+|  42 | [react/create-react-app](https://github.com/react/create-react-app)                         |          202 |     20 |       30 | 5 s                          |
+|  43 | [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model)         |        1,375 |      3 |    1,046 | 38 s                         |
+|  44 | [angular/angular](https://github.com/angular/angular)                                       |        6,281 |     71 |      127 | 15 s                         |
+|  45 | [OpenCut-app/editor](https://github.com/OpenCut-app/editor)                                 |           65 |      0 |        1 | 2 s                          |
+|  46 | [ant-design/ant-design](https://github.com/ant-design/ant-design)                           |        2,216 |      7 |      177 | 10 s                         |
+|  47 | [Stirling-Tools/Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF)               |        3,841 |     11 |      694 | 31 s                         |
+|  48 | [mui/material-ui](https://github.com/mui/material-ui)                                       |       27,543 |      3 |      277 | 37 s                         |
+|  49 | [tailwindlabs/tailwindcss](https://github.com/tailwindlabs/tailwindcss)                     |          195 |      0 |      116 | 5 s                          |
+|  50 | [KnowifyLab/Understand-Anything](https://github.com/KnowifyLab/Understand-Anything)         |          307 |      7 |      162 | 5 s                          |
+|  51 | [cheaper-inference/OmniRoute](https://github.com/cheaper-inference/OmniRoute)               |        9,189 |     13 |    1,989 | 46 s                         |
+|  52 | [microsoft/Web-Dev-For-Beginners](https://github.com/microsoft/Web-Dev-For-Beginners)       |           30 |      0 |        4 | 1 s                          |
+|  53 | [OpenHands/OpenHands](https://github.com/OpenHands/OpenHands)                               |        1,700 |      1 |      258 | 11 s                         |
+|  54 | [koala73/worldmonitor](https://github.com/koala73/worldmonitor)                             |        4,157 |      0 |    1,689 | 42 s                         |
+|  55 | [louislam/uptime-kuma](https://github.com/louislam/uptime-kuma)                             |          519 |      1 |      280 | 4 s                          |
+|  56 | [puppeteer/puppeteer](https://github.com/puppeteer/puppeteer)                               |          350 |     51 |      151 | 5 s                          |
+|  57 | [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers)             |          123 |      0 |       47 | 2 s                          |
+|  58 | [storybookjs/storybook](https://github.com/storybookjs/storybook)                           |        4,519 |      2 |      523 | 20 s                         |
+|  59 | [mermaid-js/mermaid](https://github.com/mermaid-js/mermaid)                                 |        3,681 |      0 |      445 | 27 s                         |
+|  60 | [career-ops-hq/career-ops](https://github.com/career-ops-hq/career-ops)                     |        1,326 |      0 |      473 | 19 s                         |
+|  61 | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)       |           20 |      0 |       38 | 3 s                          |
+|  62 | [sveltejs/svelte](https://github.com/sveltejs/svelte)                                       |        4,181 |      0 |      271 | 8 s                          |
+|  63 | [ChatGPTNextWeb/NextChat](https://github.com/ChatGPTNextWeb/NextChat)                       |          149 |      6 |       59 | 3 s                          |
+|  64 | [lobehub/lobehub](https://github.com/lobehub/lobehub)                                       |       18,656 |      8 |    4,280 | 98 s                         |
+|  65 | [ruvnet/ruflo](https://github.com/ruvnet/ruflo)                                             |        3,184 |      0 |    1,508 | 43 s                         |
+|  66 | [vitejs/vite](https://github.com/vitejs/vite)                                               |        1,132 |      1 |      160 | 4 s                          |
+|  67 | [toeverything/AFFiNE](https://github.com/toeverything/AFFiNE)                               |        6,292 |      8 |    1,580 | 37 s                         |
+|  68 | [remotion-dev/remotion](https://github.com/remotion-dev/remotion)                           |        9,704 |      3 |    2,341 | 30 s                         |
+|  69 | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)                         |          512 |      0 |      780 | 18 s                         |
+|  70 | [hoppscotch/hoppscotch](https://github.com/hoppscotch/hoppscotch)                           |          879 |      0 |      348 | 8 s                          |
+|  71 | [coder/code-server](https://github.com/coder/code-server)                                   |           44 |      0 |        9 | 2 s                          |
+|  72 | [anuraghazra/github-readme-stats](https://github.com/anuraghazra/github-readme-stats)       |           50 |      0 |       22 | 1 s                          |
+|  73 | [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec)                               |          304 |      0 |      113 | 3 s                          |
+|  74 | [nestjs/nest](https://github.com/nestjs/nest)                                               |        1,662 |     10 |      328 | 6 s                          |
+|  75 | [FortAwesome/Font-Awesome](https://github.com/FortAwesome/Font-Awesome)                     |        2,902 |      0 |        8 | 11 s                         |
+|  76 | [juliangarnier/anime](https://github.com/juliangarnier/anime)                               |          162 |      0 |       39 | 4 s                          |
+|  77 | [Eugeny/tabby](https://github.com/Eugeny/tabby)                                             |          318 |      0 |      251 | 4 s                          |
+|  78 | [asgeirtj/system_prompts_leaks](https://github.com/asgeirtj/system_prompts_leaks)           |          267 |      6 |      233 | 8 s                          |
+|  79 | [strapi/strapi](https://github.com/strapi/strapi)                                           |        4,616 |      6 |      505 | 23 s                         |
+|  80 | [hakimel/reveal.js](https://github.com/hakimel/reveal.js)                                   |           69 |      1 |       24 | 2 s                          |
+|  81 | [cline/cline](https://github.com/cline/cline)                                               |        2,521 |      0 |    1,060 | 24 s                         |
+|  82 | [byoungd/up](https://github.com/byoungd/up)                                                 |           20 |      0 |        5 | 1 s                          |
+|  83 | [code-yeongyu/oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent)             |        8,220 |      1 |    2,021 | 58 s                         |
+|  84 | [gorhill/uBlock](https://github.com/gorhill/uBlock)                                         |          304 |      0 |      150 | 11 s                         |
+|  85 | [bilawalsidhu/gods-eye-view](https://github.com/bilawalsidhu/gods-eye-view)                 |        2,168 |      1 |    1,199 | 38 s                         |
+|  86 | [tashfeenahmed/freellmapi](https://github.com/tashfeenahmed/freellmapi)                     |          620 |     42 |      135 | 6 s                          |
+|  87 | [expressjs/express](https://github.com/expressjs/express)                                   |          145 |      3 |        1 | 1 s                          |
+|  88 | [Mintplex-Labs/anything-llm](https://github.com/Mintplex-Labs/anything-llm)                 |        1,233 |      2 |      460 | 12 s                         |
+|  89 | [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills)           |          107 |      0 |       68 | 5 s                          |
+|  90 | [apache/echarts](https://github.com/apache/echarts)                                         |          802 |      1 |      411 | 11 s                         |
+|  91 | [chartjs/Chart.js](https://github.com/chartjs/Chart.js)                                     |          710 |      3 |       69 | 5 s                          |
+|  92 | [upstash/context7](https://github.com/upstash/context7)                                     |          160 |      0 |       20 | 3 s                          |
+|  93 | [meta/docusaurus](https://github.com/meta/docusaurus)                                       |          819 |      2 |       28 | 5 s                          |
+|  94 | [webpack/webpack](https://github.com/webpack/webpack)                                       |       37,596 |      – |        – | Crashed: a bug in principled |
+|  95 | [nocodb/nocodb](https://github.com/nocodb/nocodb)                                           |        2,475 |      4 |      984 | 26 s                         |
+|  96 | [marktext/marktext](https://github.com/marktext/marktext)                                   |          631 |      0 |      134 | 6 s                          |
+|  97 | [withastro/astro](https://github.com/withastro/astro)                                       |        1,806 |      4 |      256 | 8 s                          |
+|  98 | [sansan0/TrendRadar](https://github.com/sansan0/TrendRadar)                                 |           73 |      0 |       68 | 2 s                          |
+|  99 | [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) |          205 |      1 |       75 | 3 s                          |
+| 100 | [makeplane/plane](https://github.com/makeplane/plane)                                       |        3,033 |      0 |    1,186 | 11 s                         |
+
 ## Add a rule
 
 A rule is an object with `id`, `description`, `severity`, `options` and `create()`. Export it from a file in `src/rules/` and add a good and a bad case to `test/rules.test.ts` (a test fails if you forget).

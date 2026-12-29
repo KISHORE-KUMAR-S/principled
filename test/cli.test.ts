@@ -266,6 +266,17 @@ test("a file that can't be parsed fails, unless it is ignored", async (t) => {
   assert.equal((await cli(project(t, ignored))).code, 0);
 });
 
+test("a class with a missing parent doesn't stop the check", async (t) => {
+  const cwd = project(t, {
+    "src/a.js": "class A extends {}\nclass B extends A {}\n",
+    "src/b.ts": BAD,
+  });
+  const { code, output } = await cli(cwd);
+  assert.equal(code, 1);
+  assert.match(output, /src\/a\.js[\s\S]*not-checked/);
+  assert.match(output, /src\/b\.ts/);
+});
+
 test("type annotations in a .js file are no syntax error", async (t) => {
   const cwd = project(t, { "src/a.js": "export const a: number = 1;\n" });
   assert.equal((await cli(cwd)).code, 0);

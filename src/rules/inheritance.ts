@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { isOnThis, some, walk, writesIn } from "../ast.ts";
+import { isOnThis, parentOf, some, walk, writesIn } from "../ast.ts";
 import type { ClassModel, Method } from "../class-model.ts";
 import { defineRule } from "../types.ts";
 
@@ -103,9 +103,7 @@ export const noBuiltInExtends = defineRule({
   options: {},
   create: ({ project, report }) => ({
     class(c) {
-      const parent = c.node.heritageClauses?.find(
-        (h) => h.token === ts.SyntaxKind.ExtendsKeyword,
-      )?.types[0].expression;
+      const parent = parentOf(c.node);
       if (!parent || !BUILT_IN.has(parent.getText()) || project.classOf(parent))
         return;
       report(
@@ -125,9 +123,7 @@ export const noComponentInheritance = defineRule({
   create: ({ report }) => ({
     class(c) {
       const isReact = c.ancestors.some((a) =>
-        a.node.heritageClauses?.some((h) =>
-          /^(React\.)?(Pure)?Component$/.test(h.types[0].expression.getText()),
-        ),
+        /^(React\.)?(Pure)?Component$/.test(parentOf(a.node)?.getText() ?? ""),
       );
       if (isReact)
         report(

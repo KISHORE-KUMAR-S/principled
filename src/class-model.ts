@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import type { Project } from "./project.ts";
-import { hasModifier, walk } from "./ast.ts";
+import { hasModifier, parentOf, walk } from "./ast.ts";
 
 // TypeORM, MikroORM, Mongoose and Sequelize.
 const ENTITY_DECORATORS = [
@@ -189,10 +189,8 @@ export class ClassModel {
 
   /** The class this one extends, when it is part of the linted project. */
   get base(): ClassModel | undefined {
-    const clause = this.node.heritageClauses?.find(
-      (h) => h.token === ts.SyntaxKind.ExtendsKeyword,
-    );
-    const node = clause && this.#project.classOf(clause.types[0].expression);
+    const parent = parentOf(this.node);
+    const node = parent && this.#project.classOf(parent);
     return node && this.#project.isOwn(node)
       ? new ClassModel(node, this.#project)
       : undefined;
