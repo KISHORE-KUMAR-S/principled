@@ -830,6 +830,14 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     ],
     good: [
       [
+        "configured in a NestJS decorator",
+        {
+          "src/pipe.ts": `${angular}@Injectable() export class IdPipe {}`,
+          "src/a.ts":
+            "import { IdPipe } from './pipe'; declare const Controller: any, Param: any; @Controller('x') class XController { get(@Param('id', new IdPipe()) id: number) { return id; } }",
+        },
+      ],
+      [
         "a mapper creates a database entity",
         {
           "src/user.ts":
@@ -1000,6 +1008,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "encapsulation/no-bypassed-check": {
     bad: [
       [
+        "a database model's ordinary field",
+        file(
+          "declare const Table: any, Column: any; @Table({}) class Doc { @Column title = ''; cache = ''; rename(t: string) { if (!t) throw new Error(); this.cache = t; } }",
+        ),
+      ],
+      [
         "checked before adding to a public list",
         file(
           "class A { items: number[] = []; add(n: number) { if (n < 0) throw new Error(); this.items.push(n); } }",
@@ -1020,6 +1034,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "a database column",
+        file(
+          "declare const Table: any, Column: any; @Table({}) class Doc { @Column title = ''; cache = ''; rename(t: string) { if (!t) throw new Error(); this.title = t; } }",
+        ),
+      ],
       [
         "only a callback throws",
         file(
@@ -1126,6 +1146,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     ],
     good: [
       [
+        "only a callback throws",
+        file(
+          "class A { commands(n: number): any { return n; } } class B extends A { commands(n: number) { return { replace: () => { if (!n) throw new Error(); } }; } }",
+        ),
+      ],
+      [
         "the same check",
         file(
           "class A { go(n: number) { if (n < 0) throw new Error(); return n; } } class B extends A { go(n: number) { if (n < 1) throw new Error(); return n; } }",
@@ -1180,6 +1206,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "encapsulation/no-outside-write": {
     bad: [
       [
+        "a database model's ordinary field",
+        file(
+          "declare const Table: any, Column: any; @Table({}) class Doc { @Column title = ''; cache = ''; go() { x(); } } function f(d: Doc) { d.cache = 'x'; }",
+        ),
+      ],
+      [
         "adds to another object's Set",
         file(
           "class Fonts { loaded = new Set<string>(); load() { x(); } } function f(fonts: Fonts) { fonts.loaded.add('a'); }",
@@ -1193,6 +1225,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "a database column",
+        file(
+          "declare const Table: any, Column: any; @Table({}) class Doc { @Column title = ''; cache = ''; go() { x(); } } function f(d: Doc) { d.title = 'x'; }",
+        ),
+      ],
       [
         "calls a method of the project's own class",
         file(
@@ -1270,6 +1308,25 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "abstraction/no-db-in-route": {
     bad: [
       [
+        "Prisma client given to a controller",
+        file(
+          "import { DataSource, PrismaClient } from '@prisma/client'; @Controller('users') class UsersController { constructor(private db: PrismaClient) {} }",
+        ),
+      ],
+      [
+        "the whole Prisma package",
+        file(
+          "import * as prisma from '@prisma/client'; @Controller('users') class UsersController { db = new prisma.PrismaClient(); }",
+        ),
+      ],
+      [
+        "Prisma client through require",
+        file(
+          "const { PrismaClient } = require('@prisma/client'); router.get('/users', (req, res) => {});",
+          "src/users.js",
+        ),
+      ],
+      [
         "Next.js route handler",
         file(
           "import { PrismaClient } from '@prisma/client'; export async function GET() {}",
@@ -1310,6 +1367,25 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "Prisma enums and record types",
+        file(
+          "import { DataSource, Prisma, type User } from '@prisma/client'; @Controller('users') class UsersController { constructor(private users: UserService) {} all(u: User, i: Prisma.UserUpdateInput) { return this.users.all(DataSource.YAHOO); } }",
+        ),
+      ],
+      [
+        "Prisma enum through require",
+        file(
+          "const { Role } = require('@prisma/client'); router.get('/users', (req, res) => users.all(Role.ADMIN));",
+          "src/users.js",
+        ),
+      ],
+      [
+        "only types, marked one by one",
+        file(
+          "import { type Pool } from 'pg'; @Controller('users') class UsersController {}",
+        ),
+      ],
       [
         "health check route",
         file(

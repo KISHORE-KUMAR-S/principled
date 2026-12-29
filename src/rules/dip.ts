@@ -33,13 +33,14 @@ function isHandedOut(node: ts.Node): boolean {
 const isChoice = (node: ts.Node) =>
   ts.isConditionalExpression(node.parent) && isHandedOut(node);
 
-/** `app.useGlobalPipes(new X())`: how NestJS is given these at startup. */
+/** `app.useGlobalPipes(new X())` and `@Param("id", new X())`: how NestJS is given one with its own settings. */
 const isNestSetup = ({ parent }: ts.Node) =>
   ts.isCallExpression(parent) &&
-  ts.isPropertyAccessExpression(parent.expression) &&
-  /^useGlobal(Pipes|Guards|Filters|Interceptors)$/.test(
-    parent.expression.name.text,
-  );
+  (ts.isDecorator(parent.parent) ||
+    (ts.isPropertyAccessExpression(parent.expression) &&
+      /^useGlobal(Pipes|Guards|Filters|Interceptors)$/.test(
+        parent.expression.name.text,
+      )));
 
 export const noNewService = defineRule({
   id: "dip/no-new-service",

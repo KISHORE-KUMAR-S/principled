@@ -79,6 +79,16 @@ export class ClassModel {
     );
   }
 
+  /** A column or relation: the database library and the code around it fill these in. */
+  isMapped(field: ts.Node | undefined) {
+    return (
+      this.isEntity &&
+      field !== undefined &&
+      ts.canHaveDecorators(field) &&
+      !!ts.getDecorators(field)?.length
+    );
+  }
+
   /** What the parent template sets: `@Input() x` and `x = input()`. */
   get inputs(): ts.PropertyDeclaration[] {
     return this.node.members

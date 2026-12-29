@@ -52,6 +52,18 @@ export function onlyThrows(body: ts.Block) {
   );
 }
 
+/** Every `throw` that runs with the body itself. One in a callback runs later, if at all. */
+export function throwsIn(body: ts.Node): ts.ThrowStatement[] {
+  const found: ts.ThrowStatement[] = [];
+  const visit = (n: ts.Node) => {
+    if (ts.isFunctionLike(n)) return;
+    if (ts.isThrowStatement(n)) found.push(n);
+    ts.forEachChild(n, visit);
+  };
+  visit(body);
+  return found;
+}
+
 export function isMethodMember(
   member: ts.TypeElement,
 ): member is ts.MethodSignature | ts.PropertySignature {

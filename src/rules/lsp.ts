@@ -6,6 +6,7 @@ import {
   onlyThrows,
   rootOf,
   some,
+  throwsIn,
   walk,
   writesIn,
 } from "../ast.ts";
@@ -105,18 +106,12 @@ export const noStricterOverride = defineRule({
   severity: "warn",
   options: {},
   create({ report }) {
-    const throwsSometimes = (m: Method) => {
-      let found = false;
-      walk(m.body, (n) => {
-        if (
-          ts.isThrowStatement(n) &&
-          ts.findAncestor(n, (a) => a === m.body || ts.isIfStatement(a)) !==
-            m.body
-        )
-          found = true;
-      });
-      return found;
-    };
+    const throwsSometimes = (m: Method) =>
+      throwsIn(m.body).some(
+        (t) =>
+          ts.findAncestor(t, (a) => a === m.body || ts.isIfStatement(a)) !==
+          m.body,
+      );
     return {
       class(c) {
         for (const m of c.methods) {

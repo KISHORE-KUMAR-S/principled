@@ -5,6 +5,10 @@ import type { Project } from "./project.ts";
 export const DATABASES =
   /^(@prisma\/(client|adapter-[\w-]+)|.*\/generated\/prisma(\/client)?(\.[jt]s)?$|pg|mysql2?|mongodb|mongoose|knex|sequelize|typeorm|drizzle-orm|better-sqlite3|ioredis|redis)(\/|$)/;
 
+/** Prisma's client package also exports the enums and record types of the schema. */
+export const PRISMA_CLIENT =
+  /^@prisma\/client$|\/generated\/prisma(\/client)?(\.[jt]s)?$/;
+
 /** What a package lets code talk to. */
 const KINDS: [string, RegExp][] = [
   ["a database", DATABASES],

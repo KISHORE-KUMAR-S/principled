@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { type NamedFunction, namedFunctions, some, walk } from "../ast.ts";
-import { DATABASES, isVendor } from "../packages.ts";
+import { DATABASES, PRISMA_CLIENT, isVendor } from "../packages.ts";
 import { isRoute } from "../routes.ts";
 import { defineRule } from "../types.ts";
 
@@ -39,6 +39,40 @@ export const noHttpInComponent = defineRule({
     },
   }),
 });
+
+/** The names in `import { a, type B } from …` or `const { a } = require(…)`; undefined when it takes the whole package. */
+function namesTaken(
+  node: ts.Node,
+): { name: string; isType: boolean }[] | undefined {
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    const named = clause?.namedBindings;
+    if (!named || clause.name || !ts.isNamedImports(named)) return undefined;
+    return named.elements.map((e) => ({
+      name: (e.propertyName ?? e.name).text,
+      isType: e.isTypeOnly,
+    }));
+  }
+  const { parent } = node;
+  if (
+    !ts.isVariableDeclaration(parent) ||
+    !ts.isObjectBindingPattern(parent.name) ||
+    parent.name.elements.some((e) => e.dotDotDotToken)
+  )
+    return undefined;
+  return parent.name.elements.map((e) => ({
+    name: (e.propertyName ?? e.name).getText(),
+    isType: false,
+  }));
+}
+
+/** Takes nothing that can run a query. With Prisma, only PrismaClient can. */
+function isOnlyData(node: ts.Node, specifier: string) {
+  const isPrisma = PRISMA_CLIENT.test(specifier);
+  return namesTaken(node)?.every(
+    (n) => n.isType || (isPrisma && n.name !== "PrismaClient"),
+  );
+}
 
 export const noDbInRoute = defineRule({
   id: "abstraction/no-db-in-route",
@@ -93,7 +127,7 @@ export const noDbInRoute = defineRule({
             });
           }
           if (
-            DATABASES.test(specifier) ||
+            (DATABASES.test(specifier) && !isOnlyData(node, specifier)) ||
             names.some((n) => project.declarationsOf(n).some(isConnection))
           ) {
             report(

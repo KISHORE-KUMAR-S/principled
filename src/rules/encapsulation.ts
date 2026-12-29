@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { hasModifier, isOnThis, walk, writesIn } from "../ast.ts";
+import { hasModifier, isOnThis, throwsIn, walk, writesIn } from "../ast.ts";
 import { ClassModel } from "../class-model.ts";
 import { defineRule } from "../types.ts";
 
@@ -49,18 +49,6 @@ export const noExposedState = defineRule({
   }),
 });
 
-/** Where a method first refuses to go on. A `throw` in a callback runs later, so it checks nothing here. */
-function firstThrow(body: ts.Node): number {
-  let first = Infinity;
-  const visit = (n: ts.Node) => {
-    if (ts.isFunctionLike(n)) return;
-    if (ts.isThrowStatement(n)) first = Math.min(first, n.getStart());
-    ts.forEachChild(n, visit);
-  };
-  visit(body);
-  return first;
-}
-
 export const noBypassedCheck = defineRule({
   id: "encapsulation/no-bypassed-check",
   description:
@@ -72,9 +60,10 @@ export const noBypassedCheck = defineRule({
       if (c.isView) return;
       const reported = new Set<string>();
       for (const m of c.methods) {
-        const checkedAt = firstThrow(m.body);
+        const [check] = throwsIn(m.body);
+        if (!check) continue;
         for (const { target, kind } of writesIn(m.body)) {
-          if (target.getStart() < checkedAt) continue;
+          if (target.getStart() < check.getStart()) continue;
           if (kind === "collection" && project.isOwnObject(target)) continue;
           const name = target.name.text;
           const field = c.openField(name);
@@ -83,6 +72,7 @@ export const noBypassedCheck = defineRule({
               !hasModifier(field, ts.SyntaxKind.ReadonlyKeyword)
             : isPlainJsField(c, target.name);
           if (!isOnThis(target) || !isOpen || reported.has(name)) continue;
+          if (c.isMapped(field)) continue;
           reported.add(name);
           report(
             field?.name ?? target.name,
@@ -135,8 +125,8 @@ export const noOutsideWrite = defineRule({
         const hasBehaviour = c.methods.some((m) =>
           ts.isMethodDeclaration(m.node),
         );
-        const isField = c.openField(target.name.text) !== undefined;
-        if (c.isView || !hasBehaviour || !isField) continue;
+        const field = c.openField(target.name.text);
+        if (c.isView || !hasBehaviour || !field || c.isMapped(field)) continue;
         report(
           target,
           `${c.name}.${target.name.text}`,
