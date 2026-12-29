@@ -3,11 +3,12 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { BASELINE_FILE, newProblems, saveBaseline } from "./baseline.ts";
 import { CONFIG_FILE, loadConfig, starterConfig } from "./config.ts";
-import { type Ask, askClaude, reviewWithClaude } from "./claude.ts";
-import { byPlace, isDisabled, lint } from "./engine.ts";
+import { AGENT_NAMES, type Ask, findAgent } from "./agents.ts";
+import { byPlace, isDisabled, lint, openProject } from "./engine.ts";
 import { formatters } from "./formatters.ts";
 import { GROUPS, type Group, inGroup } from "./principles.ts";
 import type { Project } from "./project.ts";
+import { reviewWithAgent } from "./review.ts";
 import { rules } from "./rules/index.ts";
 import type { Problem } from "./types.ts";
 
@@ -15,13 +16,15 @@ const HELP = `principled [paths...]
 
   --init               create ${CONFIG_FILE}
   --rules              list the rules
+  --skipped            list the generated and copied files that are not checked
   --config <file>      use another config file
   --format <name>      ${Object.keys(formatters).join(", ")} (summary is a short prompt for an AI agent)
   --only <group>       ${Object.keys(GROUPS).join(" or ")}; default both
   --max-warnings <n>   fail when there are more than n warnings
-  --ai                 also have Claude review each file (sends the code to Claude, uses your plan or credit)
+  --ai                 also have an AI agent review each file (sends it your code, uses your plan or credit)
+  --agent <name>       for --ai: ${AGENT_NAMES.join(", ")}, or a command that reads a prompt; default claude
   --ai-max-files <n>   refuse to send more files than this; default 20
-  --model, --effort    for --ai; default claude-opus-5-6 and medium
+  --model, --effort    for --ai: passed to the agent; default claude-opus-5-6 and medium for claude
   --save-baseline      accept today's problems; later runs show only new ones
 
 Exit codes: 0 passed, 1 problems found, 2 could not run`;
@@ -31,7 +34,7 @@ interface Terminal {
   out: (text: string) => void;
   err: (text: string) => void;
   color?: boolean;
-  /** Replaces the call to Claude in tests. */
+  /** Replaces the call to the AI agent in tests. */
   ask?: Ask;
 }
 
@@ -58,6 +61,7 @@ function readArguments(argv: string[]) {
       help: { type: "boolean", short: "h" },
       init: { type: "boolean" },
       rules: { type: "boolean" },
+      skipped: { type: "boolean" },
       config: { type: "string" },
       format: { type: "string", default: "text" },
       only: { type: "string" },
@@ -65,8 +69,9 @@ function readArguments(argv: string[]) {
       "save-baseline": { type: "boolean" },
       ai: { type: "boolean" },
       "ai-max-files": { type: "string", default: "20" },
-      model: { type: "string", default: "claude-opus-5-6" },
-      effort: { type: "string", default: "medium" },
+      agent: { type: "string" },
+      model: { type: "string" },
+      effort: { type: "string" },
     },
   });
   return { values, paths: positionals };
@@ -98,27 +103,53 @@ function readChoices(values: Values, paths: string[]) {
     throw new Error(
       "--save-baseline covers every rule, so it can't be used with --only",
     );
+  const { agent = "claude", model, effort } = values;
+  if (values.agent !== undefined && !values.ai)
+    throw new Error("--agent only works together with --ai");
   const ai = values.ai && {
     maxFiles: values["ai-max-files"],
-    model: values.model,
-    effort: values.effort,
+    agent: findAgent(agent, { model, effort }),
   };
   const format = formatters[formatName];
-  return { config: values.config, paths, format, maxWarnings, only, save, ai };
+  return {
+    config: values.config,
+    paths,
+    format,
+    maxWarnings,
+    only,
+    save,
+    ai,
+    listsSkipped: values.skipped ?? false,
+  };
 }
 
 type Choices = ReturnType<typeof readChoices>;
 
 async function check(choices: Choices, terminal: Terminal): Promise<number> {
-  const { cwd, out, color = false } = terminal;
+  const { cwd, out, err, color = false } = terminal;
   const { only } = choices;
   const config = loadConfig(cwd, choices.config);
   if (only)
     config.rules = config.rules.filter(({ rule }) => inGroup(rule.id, only));
   if (choices.paths.length) config.paths = choices.paths;
+  if (choices.listsSkipped) {
+    const { skipped } = openProject(config, cwd);
+    out(skipped.join("\n") || "No files are skipped");
+    return 0;
+  }
   const { problems, fileCount, project } = lint(config, cwd);
+  const { length: skipped } = project.skipped;
   if (fileCount === 0)
-    throw new Error(`No source files found in: ${config.paths.join(", ")}`);
+    throw new Error(
+      skipped
+        ? `Nothing to check: every file is generated or copied (see --skipped)`
+        : `No source files found in: ${config.paths.join(", ")}`,
+    );
+  // Not in the report itself, which other programs read.
+  if (skipped)
+    err(
+      `Skipped ${skipped} generated or copied ${skipped === 1 ? "file" : "files"}. List with --skipped`,
+    );
 
   if (choices.ai) {
     const found = await askForReview(project, choices.ai, terminal);
@@ -137,25 +168,31 @@ async function check(choices: Choices, terminal: Terminal): Promise<number> {
   return errors > 0 || fresh.length - errors > choices.maxWarnings ? 1 : 0;
 }
 
-/** What Claude finds, without the places where a comment switches it off. */
+/** What the AI agent finds, without the places where a comment switches it off. */
 async function askForReview(
   project: Project,
   {
     maxFiles,
-    model,
-    effort,
-  }: { maxFiles: string; model: string; effort: string },
-  { err, ask = askClaude({ model, effort }) }: Terminal,
+    agent,
+  }: { maxFiles: string; agent: ReturnType<typeof findAgent> },
+  { err, ask = agent.ask }: Terminal,
 ): Promise<Problem[]> {
   const fileCount = project.files.length;
   if (!(fileCount <= Number(maxFiles)))
     throw new Error(
-      `--ai would send ${fileCount} files to Claude, and the limit is ${maxFiles}. Name fewer paths, or raise it with --ai-max-files`,
+      `--ai would send ${fileCount} files to ${agent.name}, and the limit is ${maxFiles}. Name fewer paths, or raise it with --ai-max-files`,
     );
-  const { problems, usd } = await reviewWithClaude(project, ask);
-  err(
-    `Claude reviewed ${fileCount} files, at a cost of about $${usd.toFixed(2)} at API prices`,
-  );
+  const { name } = agent;
+  const { problems, usd, unusable } = await reviewWithAgent(project, {
+    name,
+    ask,
+  });
+  const cost =
+    usd === undefined
+      ? ""
+      : `, at a cost of about $${usd.toFixed(2)} at API prices`;
+  err(`${name} reviewed ${fileCount} files${cost}`);
+  if (unusable) err(`Left out ${unusable} incomplete findings from ${name}`);
   const sources = new Map(
     project.files.map((f) => [project.relative(f.fileName), f]),
   );

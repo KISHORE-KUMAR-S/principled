@@ -976,6 +976,73 @@ ${"<path/>\n".repeat(120)}</svg>;
   "dip/no-new-service": {
     bad: [
       [
+        "a job class that does the work itself",
+        {
+          "src/job.ts":
+            "import axios from 'axios'; export class SendMailTask { run() { return axios.get('x'); } }",
+          "src/a.ts":
+            "import { SendMailTask } from './job'; class A { go() { return new SendMailTask().run(); } }",
+        },
+      ],
+      [
+        "a client that queues something",
+        file(
+          "class QueueClient { schedule() {} } class A { go() { new QueueClient().schedule(); } }",
+        ),
+      ],
+      [
+        "a logger without a name",
+        file(
+          "class AppLogger { info() {} } class A { log = new AppLogger(); }",
+        ),
+      ],
+      [
+        "put on its own object",
+        file(
+          "class ApiClient { load() {} } class A { options: { api?: ApiClient } = {}; init() { this.options.api = new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a manager that uses another module",
+        {
+          "src/m.ts":
+            "import { sessions } from './db'; export class SessionManager { count() { return sessions.length; } }",
+          "src/db.ts": "export const sessions: string[] = [];",
+          "src/a.ts":
+            "import { SessionManager } from './m'; class A { sessions = new SessionManager(); }",
+        },
+      ],
+      [
+        "a manager that is given a service",
+        {
+          "src/m.ts":
+            "export interface Db { find(): string } export class SessionManager { constructor(private db: Db) {} find() { return this.db.find(); } }",
+          "src/a.ts":
+            "import { SessionManager, type Db } from './m'; class A { sessions: SessionManager; constructor(db: Db) { this.sessions = new SessionManager(db); } }",
+        },
+      ],
+      [
+        "a class that calls fetch",
+        {
+          "src/m.ts": "export class Loader { load() { return fetch('x'); } }",
+          "src/a.ts":
+            "import { Loader } from './m'; class A { loader = new Loader(); }",
+        },
+      ],
+
+      [
+        "a create method that keeps it for itself",
+        file(
+          "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { createOrder() { const api = new ApiClient('x'); api.load(); } }",
+        ),
+      ],
+      [
+        "options without a call back",
+        file(
+          "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { api = new ApiClient({ onError: () => console.log('x') }); }",
+        ),
+      ],
+      [
         "a default from its own field",
         file(
           "class ApiClient { load() {} } class A { #api?: ApiClient; get() { this.#api = this.#api ?? new ApiClient(); } }",
@@ -1020,6 +1087,85 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "an error named after a technology",
+        {
+          "src/e.ts": "export class SlackInstallError extends Error {}",
+          "src/a.ts":
+            "import { SlackInstallError } from './e'; class A { go() { throw new SlackInstallError('x'); } wrap() { const e = new SlackInstallError('y'); return [e]; } }",
+        },
+      ],
+      [
+        "a controller mounted on a router",
+        {
+          "src/c.ts": "export class UserController { router = {}; list() {} }",
+          "src/a.ts":
+            "import { UserController } from './c'; class Api { app: any; constructor(app: any) { this.app = app; this.app.use('/users', new UserController().router); } }",
+        },
+      ],
+      [
+        "a job put on a queue",
+        {
+          "src/job.ts":
+            "import axios from 'axios'; export class SendMailTask { schedule(to: string) { return axios.get(to); } }",
+          "src/a.ts":
+            "import { SendMailTask } from './job'; class A { async go() { await new SendMailTask().schedule('x'); } }",
+        },
+      ],
+      [
+        "a logger with the name of its owner",
+        file(
+          "class AppLogger { constructor(name: string) {} info() {} } class A { log = new AppLogger('a'); } class B { log = new AppLogger(B.name); }",
+        ),
+      ],
+      [
+        "plugged into the settings it was given",
+        file(
+          "class ApiClient { load() {} } class Plugin { static configure(config: { api: { client?: ApiClient } }) { config.api.client = new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a manager that only keeps state",
+        {
+          "src/m.ts":
+            "import { Subject } from 'rxjs'; export interface Options { many: boolean; same: (a: string) => boolean } export class SelectionManager { changes = new Subject(); #items: string[] = []; constructor(private o: Options) {} add(i: string) { if (this.o.many) this.#items.push(i); } }",
+          "src/a.ts":
+            "import { SelectionManager } from './m'; class A { selection = new SelectionManager({ many: true, same: () => true }); }",
+        },
+      ],
+      [
+        "a class whose own parameter is called fetch",
+        {
+          "src/m.ts":
+            "export class Loader { load(fetch: () => string) { return fetch(); } }",
+          "src/a.ts":
+            "import { Loader } from './m'; class A { loader = new Loader(); }",
+        },
+      ],
+
+      [
+        "a method that selects one",
+        {
+          "src/api.ts": "export class MailClient { load() {} }",
+          "src/a.ts":
+            "import { MailClient } from './api'; class A { selectClient() { return new MailClient(); } }",
+        },
+      ],
+      [
+        "a factory method",
+        {
+          "src/api.ts":
+            "export class ApiClient { constructor(url: string) {} load() {} }",
+          "src/a.ts":
+            "import { ApiClient } from './api'; class A { #url = 'x'; createClient() { return new ApiClient(this.#url); } }",
+        },
+      ],
+      [
+        "a part that calls back into its owner",
+        file(
+          "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { api = new ApiClient({ onError: () => this.stop() }); stop() {} }",
+        ),
+      ],
       [
         "a default chosen with ? :",
         file(
@@ -1237,6 +1383,60 @@ ${"<path/>\n".repeat(120)}</svg>;
   "ocp/no-type-chain": {
     bad: [
       [
+        "data types with one of its own",
+        file(
+          "function f(type) { if (type === 'string') { f0(); } else if (type === 'number') { f1(); } else if (type === 'boolean') { f2(); } else if (type === 'currency') { f3(); } }",
+        ),
+      ],
+      [
+        "changes with one of its own",
+        file(
+          "function f(action) { if (action === 'create') { f0(); } else if (action === 'update') { f1(); } else if (action === 'delete') { f2(); } else if (action === 'archive') { f3(); } }",
+        ),
+      ],
+      [
+        "names from two fixed sets",
+        file(
+          "function f(type) { if (type === 'left') { f0(); } else if (type === 'right') { f1(); } else if (type === 'day') { f2(); } else if (type === 'month') { f3(); } }",
+        ),
+      ],
+      [
+        "a library's field that takes any text",
+        {
+          "node_modules/lib/package.json":
+            '{"name":"lib","version":"1.0.0","types":"index.d.ts"}',
+          "node_modules/lib/index.d.ts":
+            "export interface Part { type: string; }",
+          "src/a.ts":
+            "import type { Part } from 'lib'; declare function f0(): void, f1(): void, f2(): void, f3(): void; export function f(part: Part) { if (part.type === 'text') { f0(); } else if (part.type === 'call') { f1(); } else if (part.type === 'result') { f2(); } else if (part.type === 'step') { f3(); } }",
+        },
+      ],
+      [
+        "kinds of its own that end like syntax",
+        file(
+          "function f(kind) { if (kind === 'bankStatement') { f0(); } else if (kind === 'invoice') { f1(); } else if (kind === 'receipt') { f2(); } else if (kind === 'letter') { f3(); } }",
+        ),
+      ],
+
+      [
+        "creates something and does more",
+        file(
+          "function f(kind) { switch (kind) { case 'a': log(); return createA(); case 'b': log(); return createB(); case 'c': log(); return createC(); } }",
+        ),
+      ],
+      [
+        "three kinds and another branch that works",
+        file(
+          "function f(size) { if (size === 'small') { a(); } else if (size === 'medium') { b(); } else if (size === 'large') { c(); } else { d(); } }",
+        ),
+      ],
+      [
+        "methods of its own next to HTTP's",
+        file(
+          "function f(method, body) { switch (method) { case 'GET': go(body); break; case 'POST': go(body); break; case 'SYNC': go(body); break; } }",
+        ),
+      ],
+      [
         "a switch with an ordinary default",
         file(
           "function f(kind) { switch (kind) { case 'a': x(); break; case 'b': y(); break; case 'c': z(); break; default: w(); } }",
@@ -1256,6 +1456,104 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "the basic data types",
+        file(
+          "function f(type) { if (type === 'string') { f0(); } else if (type === 'number') { f1(); } else if (type === 'integer') { f2(); } else if (type === 'boolean') { f3(); } else if (type === 'array') { f4(); } }",
+        ),
+      ],
+      [
+        "log levels",
+        file(
+          "function f(level, m) { switch (level) { case 'error': f0(); break; case 'warn': f1(); break; case 'info': f2(); break; case 'debug': f3(); break; } }",
+        ),
+      ],
+      [
+        "create, read, update and delete",
+        file(
+          "function f(action) { if (action === 'create') { f0(); } else if (action === 'read') { f1(); } else if (action === 'update') { f2(); } else if (action === 'delete') { f3(); } }",
+        ),
+      ],
+      [
+        "units of time",
+        file(
+          "function f(unit) { if (unit === 'hours') { f0(); } else if (unit === 'days') { f1(); } else if (unit === 'months') { f2(); } else if (unit === 'years') { f3(); } }",
+        ),
+      ],
+      [
+        "alignments",
+        file(
+          "function f(align) { if (align === 'left') { f0(); } else if (align === 'center') { f1(); } else if (align === 'right') { f2(); } else if (align === 'justify') { f3(); } }",
+        ),
+      ],
+      [
+        "operating systems",
+        file(
+          "function f(platform) { if (platform === 'win32') { f0(); } else if (platform === 'darwin') { f1(); } else if (platform === 'linux') { f2(); } else if (platform === 'android') { f3(); } }",
+        ),
+      ],
+      [
+        "the nodes of a syntax tree",
+        file(
+          "function f(node) { if (node.type === 'Identifier') { f0(); } else if (node.type === 'ObjectPattern') { f1(); } else if (node.type === 'ArrayPattern') { f2(); } else if (node.type === 'RestElement') { f3(); } }",
+        ),
+      ],
+      [
+        "the nodes of a syntax tree, as an enum",
+        file(
+          "function f(node) { switch (node.type) { case T.JSXElement: f0(); break; case T.CallExpression: f1(); break; case T.ReturnStatement: f2(); break; } }",
+        ),
+      ],
+      [
+        "kinds that a library defines",
+        {
+          "node_modules/lib/package.json":
+            '{"name":"lib","version":"1.0.0","types":"index.d.ts"}',
+          "node_modules/lib/index.d.ts":
+            "export interface Part { type: 'text' | 'call' | 'result' | 'step'; }",
+          "src/a.ts":
+            "import type { Part } from 'lib'; declare function f0(): void, f1(): void, f2(): void, f3(): void; export function f(part: Part) { if (part.type === 'text') { f0(); } else if (part.type === 'call') { f1(); } else if (part.type === 'result') { f2(); } else if (part.type === 'step') { f3(); } }",
+        },
+      ],
+      [
+        "a test with its own ending",
+        {
+          "src/a.servertest.ts":
+            "function f(size) { if (size === 's') { f0(); } else if (size === 'm') { f1(); } else if (size === 'l') { f2(); } else if (size === 'x') { f3(); } }",
+          "src/b.ts": "export const b = 1;",
+        },
+      ],
+
+      [
+        "one kind, with different conditions",
+        file(
+          "function f(type, n) { if (type === 'a' && n > 1) { x(); } else if (type === 'a' && n > 2) { y(); } else if (type === 'a' && n > 3) { z(); } else if (type === 'a') { w(); } }",
+        ),
+      ],
+      [
+        "a factory that loads each module",
+        file(
+          "async function f(kind) { switch (kind) { case 'a': { const { createA } = await import('./a'); return createA(); } case 'b': return createB(); case 'c': return createC(); } }",
+        ),
+      ],
+      [
+        "the values of a language",
+        file(
+          "function f(value) { if (value === 'true') { a(); } else if (value === 'false') { b(); } else if (value === 'null') { c(); } else { d(); } }",
+        ),
+      ],
+      [
+        "JavaScript's own types",
+        file(
+          "function f(v) { if (typeof v === 'string') { a(); } else if (typeof v === 'number') { b(); } else if (typeof v === 'boolean') { c(); } else if (typeof v === 'object') { d(); } }",
+        ),
+      ],
+      [
+        "HTTP methods",
+        file(
+          "function f(method, body) { switch (method) { case 'GET': go(body); break; case 'POST': go(body); break; case 'DELETE': go(body); break; } }",
+        ),
+      ],
       [
         "a parser that also tests letters",
         file(
@@ -1291,6 +1589,42 @@ ${"<path/>\n".repeat(120)}</svg>;
   },
   "encapsulation/no-bypassed-check": {
     bad: [
+      [
+        "a locked state",
+        file(
+          "class A { state = { locked: false }; set(next: { locked: boolean }) { if (this.state.locked) throw new Error(); this.state = next; } }",
+        ),
+      ],
+      [
+        "a setting that is stored",
+        file(
+          "class A { key = ''; private config = { secret: '' }; init() { if (!this.config.secret) throw new Error(); this.key = this.config.secret; } }",
+        ),
+      ],
+      [
+        "a full list",
+        file(
+          "class A { items: string[] = []; #names: string[] = []; add(n: string) { if (this.#names.length > 9) throw new Error(); this.items.push(n); } }",
+        ),
+      ],
+      [
+        "an empty name is not allowed",
+        file(
+          "class A { name = 'a'; rename(name: string) { if (!name) throw new Error(); this.name = name; } }",
+        ),
+      ],
+      [
+        "a counter with a limit",
+        file(
+          "class A { used = 0; #limit = 9; step() { if (this.used >= this.#limit) throw new Error(); this.used++; } }",
+        ),
+      ],
+      [
+        "a status that may only change once",
+        file(
+          "class A { status = 'draft'; send() { if (this.status !== 'draft') throw new Error(); this.status = 'sent'; } }",
+        ),
+      ],
       [
         "the check is about its state",
         file(
@@ -1330,6 +1664,36 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "a missing setting",
+        file(
+          "class A { db = ''; private config = { secret: '', url: '' }; init() { if (!this.config.secret) throw new Error(); this.db = this.config.url; } }",
+        ),
+      ],
+      [
+        "only asks whether it is connected",
+        file(
+          "class Pool { end() {} } class A { pool?: Pool = new Pool(); stop() { if (!this.pool) throw new Error(); this.pool = undefined; } }",
+        ),
+      ],
+      [
+        "only asks whether something was found",
+        file(
+          "class Pool { end() {} } class A { pool?: Pool; use(p: Pool | null) { if (p === null) throw new Error(); this.pool = p; } }",
+        ),
+      ],
+      [
+        "clears a service, not a list",
+        file(
+          "class Cache { clear() {} } class A { cache = new Cache(); #n = 1; go(n: number) { if (n > this.#n) throw new Error(); this.cache.clear(); } }",
+        ),
+      ],
+      [
+        "a flag next to the check",
+        file(
+          "class A { isSaving = false; #actions = ['a']; save(a: string) { if (!this.#actions.includes(a)) throw new Error(); this.isSaving = true; } }",
+        ),
+      ],
       [
         "the check is about something else",
         file(

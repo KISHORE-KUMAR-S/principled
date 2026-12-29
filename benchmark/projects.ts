@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import type ts from "typescript";
-import { askClaude, reviewWithClaude } from "../src/claude.ts";
+import { askClaude } from "../src/agents.ts";
+import { reviewWithAgent } from "../src/review.ts";
 import { openProject } from "../src/engine.ts";
 import { lint, loadConfig } from "../src/index.ts";
 import { principleOf } from "../src/principles.ts";
@@ -168,8 +169,12 @@ async function askAbout(project: Project, files: ts.SourceFile[]) {
   const ask = askClaude({ model: o.model, effort: o.effort });
   let cost = 0;
   const once = async (file: ts.SourceFile) => {
-    const review = await reviewWithClaude(project, ask, { files: [file] });
-    cost += review.usd;
+    const review = await reviewWithAgent(
+      project,
+      { name: "claude", ask },
+      { files: [file] },
+    );
+    cost += review.usd ?? 0;
     return [
       ...new Set<string>(review.problems.map((p) => principleOf(p.rule))),
     ];

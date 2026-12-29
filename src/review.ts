@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import os from "node:os";
+import type { Ask } from "./agents.ts";
 import { PRINCIPLES } from "./principles.ts";
 import type { Project } from "./project.ts";
 import type { Problem } from "./types.ts";
@@ -46,73 +45,33 @@ interface Violation {
   fix: string;
 }
 
-export interface Question {
-  system: string;
-  prompt: string;
-  schema: object;
+/** Agents that aren't held to the schema can leave something out or make up a principle. */
+function isViolation(v: Partial<Violation>): v is Violation {
+  return (
+    (PRINCIPLES as readonly unknown[]).includes(v.principle) &&
+    Number.isInteger(v.line) &&
+    [v.name, v.problem, v.fix].every((text) => typeof text === "string")
+  );
 }
 
-export interface Answer {
-  output: unknown;
-  ms: number;
-  usd: number;
+export interface Review {
+  problems: Problem[];
+  /** Missing when the agent doesn't say what it cost. */
+  usd?: number;
+  /** How many findings were incomplete and left out. */
+  unusable: number;
 }
 
-export type Ask = (question: Question) => Promise<Answer>;
-
-/** What `claude --output-format json` prints. */
-interface Reply {
-  is_error?: boolean;
-  structured_output?: unknown;
-  result?: string;
-  subtype?: string;
-  duration_ms: number;
-  total_cost_usd: number;
-}
-
-/** Asks Claude through the Claude Code CLI, with no tools, settings or project context. Uses your own sign-in. */
-export const askClaude =
-  ({ model, effort }: { model: string; effort: string }): Ask =>
-  async ({ system, prompt, schema }) => {
-    const args = [
-      "-p",
-      "--safe-mode",
-      "--tools",
-      "",
-      "--strict-mcp-config",
-      "--no-session-persistence",
-      "--model",
-      model,
-      "--effort",
-      effort,
-      "--system-prompt",
-      system,
-      "--output-format",
-      "json",
-      "--json-schema",
-      JSON.stringify(schema),
-    ];
-    const reply = JSON.parse(await exec("claude", args, prompt)) as Reply;
-    if (reply.is_error || !reply.structured_output)
-      throw new Error(
-        `No usable answer from Claude: ${reply.result ?? reply.subtype}`,
-      );
-    return {
-      output: reply.structured_output,
-      ms: reply.duration_ms,
-      usd: reply.total_cost_usd,
-    };
-  };
-
-/** Has Claude review every file of the project, or only `files`. Costs one request per file. */
-export async function reviewWithClaude(
+/** Has an AI agent review every file of the project, or only `files`. Costs one request per file. */
+export async function reviewWithAgent(
   project: Project,
-  ask: Ask,
+  { name: agent, ask }: { name: string; ask: Ask },
   { parallel = 6, files = project.files } = {},
-): Promise<{ problems: Problem[]; usd: number }> {
+): Promise<Review> {
   const queue = [...files];
   const problems: Problem[] = [];
-  let usd = 0;
+  let usd: number | undefined = 0;
+  let unusable = 0;
   const work = async () => {
     for (let file = queue.shift(); file; file = queue.shift()) {
       const name = project.relative(file.fileName);
@@ -127,9 +86,20 @@ export async function reviewWithClaude(
         `<file path="${name}" role="review">\n${lines.map((text, i) => `${i + 1}| ${text}`).join("\n")}\n</file>`,
       ].join("\n");
       const answer = await ask({ system: SYSTEM, prompt, schema: SCHEMA });
-      usd += answer.usd;
-      for (const v of (answer.output as { violations: Violation[] })
-        .violations) {
+      usd =
+        usd === undefined || answer.usd === undefined
+          ? undefined
+          : usd + answer.usd;
+      const { violations } = answer.output as {
+        violations?: Partial<Violation>[];
+      };
+      if (!Array.isArray(violations))
+        throw new Error(`No usable answer from ${agent} about ${name}`);
+      for (const v of violations) {
+        if (!isViolation(v)) {
+          unusable++;
+          continue;
+        }
         const line = Math.min(Math.max(v.line, 1), lines.length);
         const column = lines[line - 1].search(/\S/) + 1 || 1;
         const message = `${v.problem.replace(/\.\s*$/, "")}. ${v.fix[0]?.toUpperCase() ?? ""}${v.fix.slice(1).replace(/\.\s*$/, "")}`;
@@ -137,7 +107,7 @@ export async function reviewWithClaude(
           file: name,
           line,
           column,
-          rule: `${v.principle}/claude`,
+          rule: `${v.principle}/${agent}`,
           severity: "warn",
           symbol: v.name,
           message,
@@ -148,32 +118,5 @@ export async function reviewWithClaude(
   await Promise.all(
     Array.from({ length: Math.min(parallel, queue.length) }, work),
   );
-  return { problems, usd };
-}
-
-function exec(command: string, args: string[], input: string) {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, { cwd: os.tmpdir(), timeout: 180_000 });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
-    child.on("error", (e) =>
-      reject(
-        new Error(
-          `Could not start Claude Code (${e.message}). Is it installed?`,
-        ),
-      ),
-    );
-    child.on("close", (code) =>
-      code === 0
-        ? resolve(out)
-        : reject(
-            new Error(
-              `${command} exited with ${code}: ${(err || out).slice(0, 300)}`,
-            ),
-          ),
-    );
-    child.stdin.end(input);
-  });
+  return { problems, usd, unusable };
 }

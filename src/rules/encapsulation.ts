@@ -1,6 +1,7 @@
 import ts from "typescript";
 import {
   type Write,
+  equality,
   hasModifier,
   isOnThis,
   throwsIn,
@@ -13,14 +14,83 @@ import { defineRule } from "../types.ts";
 
 const WRITABLE = /^(new\s+(Behavior|Replay|Async)?Subject\b|signal\s*[<(])/;
 
-/** The names in the conditions that lead to a `throw`, `this` included. */
-function guardNames(check: ts.ThrowStatement, method: ts.Node): Set<string> {
+/** `!this.pool` and `user === undefined`: asks whether something is there, which says nothing about what is allowed. */
+function isPresenceTest(test: ts.Expression, project: Project): boolean {
+  if (ts.isParenthesizedExpression(test))
+    return isPresenceTest(test.expression, project);
+  if (ts.isBinaryExpression(test)) {
+    const { left, right, operatorToken } = test;
+    if (
+      [
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.AmpersandAmpersandToken,
+      ].includes(operatorToken.kind)
+    )
+      return isPresenceTest(left, project) && isPresenceTest(right, project);
+    return (
+      equality(test) !== undefined && /^(null|undefined)$/.test(right.getText())
+    );
+  }
+  if (
+    !ts.isPrefixUnaryExpression(test) ||
+    test.operator !== ts.SyntaxKind.ExclamationToken
+  )
+    return false;
+  const { operand } = test;
+  // An empty text, a 0 or a `false` is a value that isn't allowed.
+  const isValue =
+    project.typeOf(operand).getNonNullableType().flags &
+    (ts.TypeFlags.BooleanLike |
+      ts.TypeFlags.StringLike |
+      ts.TypeFlags.NumberLike);
+  return (
+    !isValue &&
+    (ts.isIdentifier(operand) || ts.isPropertyAccessExpression(operand))
+  );
+}
+
+/** `cache.clear()` on a service only looks like a change to a list. */
+const isCollection = (node: ts.Node, project: Project) =>
+  /^(Array|Map|Set|WeakMap|WeakSet)$/.test(
+    project.typeOf(node).getNonNullableType().getSymbol()?.name ?? "",
+  );
+
+/** The `this` in `this.isOpen` and `this.items.length`, but not in `this.config.secret`: that belongs to something else. */
+function isOwnState(node: ts.Node): boolean {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const { parent: deeper } = node.parent;
+  return (
+    !ts.isPropertyAccessExpression(deeper) ||
+    ts.isCallExpression(deeper.parent) ||
+    /^(length|size)$/.test(deeper.name.text)
+  );
+}
+
+/**
+ * The names in the conditions that lead to a `throw`, with `this` for the object's own state.
+ * `this.config.secret` gives `secret` and `this.config`: storing another setting isn't what it guards.
+ */
+function guardNames(
+  check: ts.ThrowStatement,
+  method: ts.Node,
+  project: Project,
+): Set<string> {
   const names = new Set<string>();
   for (let n: ts.Node = check; n !== method; n = n.parent)
-    if (ts.isIfStatement(n.parent) && n !== n.parent.expression)
+    if (
+      ts.isIfStatement(n.parent) &&
+      n !== n.parent.expression &&
+      !isPresenceTest(n.parent.expression, project)
+    )
       walk(n.parent.expression, (inner) => {
-        if (ts.isIdentifier(inner)) names.add(inner.text);
-        if (inner.kind === ts.SyntaxKind.ThisKeyword) names.add("this");
+        if (isOwnState(inner)) names.add("this");
+        if (!ts.isIdentifier(inner)) return;
+        const { parent } = inner;
+        const isOwner =
+          ts.isPropertyAccessExpression(parent) &&
+          parent.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          !isOwnState(parent.expression);
+        names.add(isOwner ? `this.${inner.text}` : inner.text);
       });
   return names;
 }
@@ -131,11 +201,17 @@ export const noBypassedCheck = defineRule({
         if (!checks.length) continue;
         for (const write of writesIn(m.body)) {
           const { target, kind } = write;
+          if (kind === "collection" && !isCollection(target, project)) continue;
+          const stored = writtenNames(write);
           const isChecked = checks.some((check) => {
             if (check.getStart() > target.getStart()) return false;
-            const names = guardNames(check, m.body);
+            const names = guardNames(check, m.body, project);
             return (
-              names.has("this") || writtenNames(write).some((n) => names.has(n))
+              names.has(target.name.text) ||
+              names.has(`this.${target.name.text}`) ||
+              stored.some((n) => names.has(n)) ||
+              // `if (!this.#open) throw` guards what is added, not a counter or a flag next to it.
+              (names.has("this") && stored.length > 0)
             );
           });
           if (!isChecked) continue;

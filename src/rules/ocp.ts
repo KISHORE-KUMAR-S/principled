@@ -84,11 +84,17 @@ export const noTypeChain = defineRule({
       node: ts.Node,
       value: ts.Expression,
       bodies: ts.Node[],
+      names: string[],
       isSwitch: boolean,
     ) => {
       const name = value.getText();
       if (/^(req|request|ctx\.req|options|init|config)\.method$/.test(name))
-        return; // HTTP has a fixed set of methods
+        return;
+      if (isFixedSet(names) || isLibraryKind(value, project)) return;
+      // Several branches for one name, each with another condition, are not several kinds.
+      const kinds = new Set(names).size;
+      const others = isSwitch ? 0 : bodies.length - names.length;
+      if (kinds < Math.min(names.length, options.maxKinds + 1)) return;
       if (new RegExp(options.ignore).test(name)) return;
       // Narrowing a union of object types is how TypeScript models alternatives, for example a reducer's action.
       if (
@@ -100,7 +106,7 @@ export const noTypeChain = defineRule({
       const isKind =
         KIND_NAME.test(name) &&
         bodies.filter(doesWork).length > options.maxKinds;
-      if (isKind || (!isSwitch && bodies.length > options.max)) {
+      if (isKind || (!isSwitch && kinds + others > options.max)) {
         report(
           node,
           `${name} (${bodies.length})`,
@@ -124,11 +130,15 @@ export const noTypeChain = defineRule({
             node,
             node.expression,
             cases.filter((c) => c.statements.length > 0),
+            cases.map((c) => textOf(c.expression)),
             true,
           );
         }
         if (!ts.isBlock(node) && !ts.isSourceFile(node)) return;
-        for (const { value, bodies, otherwise } of chainsIn(node, project)) {
+        for (const { value, bodies, names, otherwise } of chainsIn(
+          node,
+          project,
+        )) {
           if (bodies.length > 1 && !isExhaustive(otherwise))
             check(
               value,
@@ -136,6 +146,7 @@ export const noTypeChain = defineRule({
               otherwise && doesWork(otherwise)
                 ? [...bodies, otherwise]
                 : bodies,
+              names,
               false,
             );
         }
@@ -144,6 +155,48 @@ export const noTypeChain = defineRule({
   },
 });
 
+/** Sets that no project adds a kind to. */
+const FIXED_SETS = [
+  /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/,
+  /^(true|false|null|undefined)$/,
+  /^(string|text|number|integer|bigint|float|double|decimal|boolean|object|array|json|null|undefined|date|time|date-?time|timestamp)$/i,
+  /^(trace|debug|verbose|log|info|success|warn|warning|error|fatal)$/i,
+  /^(create|read|update|delete)$/i,
+  /^(millisecond|second|minute|hour|day|week|month|quarter|year)s?$/i,
+  /^(left|center|middle|right|top|bottom|justify)$/i,
+  /^h[1-6]$/i,
+  /^(win32|darwin|linux|android|freebsd|openbsd|sunos|aix)$/,
+  /^(x64|ia32|arm|arm64|riscv64|s390x|ppc64|loong64|mips|mipsel)$/,
+];
+
+/** `CallExpression` and `JSXElement`: the grammar of a language decides which nodes there are. */
+const SYNTAX_NODE =
+  /^(TS|JSX)?([A-Z][A-Za-z]*)?(Expression|Statement|Declaration|Declarator|Pattern|Identifier|Literal|JSXElement|JSXFragment)$/;
+
+const isFixedSet = (names: string[]) => {
+  const last = names.map((n) => n.split(".").at(-1) ?? n);
+  return (
+    last.some((n) => SYNTAX_NODE.test(n)) ||
+    FIXED_SETS.some((set) => last.every((n) => set.test(n)))
+  );
+};
+
+/** A library says which kinds `part.type` can be, so the project can't add one. */
+function isLibraryKind(value: ts.Expression, project: Project): boolean {
+  if (!ts.isPropertyAccessExpression(value)) return false;
+  const declarations = project.declarationsOf(value.name);
+  return (
+    declarations.length > 0 &&
+    declarations.every((d) =>
+      d.getSourceFile().fileName.includes("/node_modules/"),
+    ) &&
+    project.declaredTypeOf(value).isUnion()
+  );
+}
+
+const textOf = (name: ts.Expression) =>
+  ts.isStringLiteralLike(name) ? name.text : name.getText();
+
 /** `default: x satisfies never`: the compiler already points out every place that misses a new kind. */
 const isExhaustive = (otherwise: ts.Node | undefined) =>
   otherwise !== undefined &&
@@ -151,16 +204,23 @@ const isExhaustive = (otherwise: ts.Node | undefined) =>
     otherwise.getText(),
   );
 
-/** `return new X()` or a throw. */
+/** `return new X()`, `return createX()` or a throw, also after loading the module it needs. */
 function onlyCreates(body: ts.Node): boolean {
-  const statements =
-    ts.isCaseClause(body) || ts.isBlock(body) ? [...body.statements] : [body];
+  let statements: readonly ts.Statement[] = [body as ts.Statement];
+  if (ts.isCaseClause(body) || ts.isBlock(body)) statements = body.statements;
+  const [block] = statements;
+  if (statements.length === 1 && block !== body && ts.isBlock(block))
+    return onlyCreates(block);
+  const last = statements.at(-1);
+  if (!last || !statements.slice(0, -1).every(ts.isVariableStatement))
+    return false;
+  if (ts.isThrowStatement(last)) return statements.length === 1;
+  const made = ts.isReturnStatement(last) ? last.expression : undefined;
   return (
-    statements.length === 1 &&
-    (ts.isThrowStatement(statements[0]) ||
-      (ts.isReturnStatement(statements[0]) &&
-        statements[0].expression !== undefined &&
-        ts.isNewExpression(statements[0].expression)))
+    made !== undefined &&
+    (ts.isNewExpression(made) ||
+      (ts.isCallExpression(made) &&
+        /(^|\.)(create|make)[A-Z]\w*$/.test(made.expression.getText())))
   );
 }
 
@@ -170,6 +230,7 @@ interface Chain {
   /** What happens when none of the names match: the last `else`, or the return after the last `if`. */
   otherwise?: ts.Node;
   isParser?: boolean;
+  names: string[];
 }
 
 /** `ch === "{"`: the characters of a language are fixed, so a parser has to test each one. */
@@ -200,6 +261,7 @@ function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
       last = undefined;
       if (
         !tested ||
+        ts.isTypeOfExpression(tested.value) || // JavaScript has a fixed set of types
         !(
           ts.isStringLiteralLike(tested.against) ||
           isEnumMember(tested.against, project)
@@ -207,8 +269,9 @@ function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
       )
         continue;
       const key = tested.value.getText();
-      last = chains.get(key) ?? { value: tested.value, bodies: [] };
+      last = chains.get(key) ?? { value: tested.value, bodies: [], names: [] };
       last.bodies.push(n.thenStatement);
+      last.names.push(textOf(tested.against));
       if (isPunctuation(tested.against)) last.isParser = true;
       chains.set(key, last);
     }

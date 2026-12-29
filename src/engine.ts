@@ -3,6 +3,7 @@ import type { Config, Problem } from "./types.ts";
 import { walk } from "./ast.ts";
 import { ClassModel } from "./class-model.ts";
 import { functionsIn } from "./function-model.ts";
+import { WHILE_CHECKING, checkMemory } from "./memory.ts";
 import { Project } from "./project.ts";
 
 /** Not a rule, so it can't be switched off: a clean result has to mean that everything was checked. */
@@ -76,6 +77,7 @@ function runRules(config: Config, project: Project): Result {
   );
 
   for (const file of project.files) {
+    checkMemory(WHILE_CHECKING, project.characters);
     for (const check of checks) check.file?.(file);
     for (const model of functionsIn(file, project)) {
       for (const check of checks) check.function?.(model);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { isMethodMember, walk } from "./ast.ts";
+import { WHILE_LOADING, checkMemory } from "./memory.ts";
 
 const SKIPPED_DIRS = new Set([
   "node_modules",
@@ -13,7 +14,9 @@ const SKIPPED_DIRS = new Set([
   "__tests__",
   "__mocks__",
 ]);
-const SOURCE = /(?<!\.d|\.spec|\.test|\.stories|\.min|\.config)\.[cm]?[jt]sx?$/;
+// Tests often have a longer ending: `.e2e-spec.ts`, `.servertest.ts`.
+const SOURCE =
+  /(?<!\.d|\.[\w-]*(spec|test|e2e)|\.stories|\.min|\.config)\.[cm]?[jt]sx?$/;
 
 // A library's file copied into the project follows that library's design.
 const COPIED = /@license[\s\S]*Copyright (Google|Meta|Facebook|Microsoft)/;
@@ -22,13 +25,17 @@ const BUNDLED =
   /^\s*(var __(commonJS|esm|export|toESM|defProp)\w* = |function __webpack_require__\()/m;
 
 /** Written by a tool: bundled, minified, or marked as generated at the top. */
-function isGenerated({ text, fileName }: ts.SourceFile): boolean {
+function isGenerated(text: string, fileName: string): boolean {
   if (/\/cjs\/[^/]+\.(production|development)\.js$/.test(fileName)) return true;
   const start = ts.getShebang(text)?.length ?? 0;
   const header = (ts.getLeadingCommentRanges(text, start) ?? [])
     .map((c) => text.slice(c.pos, c.end))
     .join("\n");
   if (/@generated\b|\bDO NOT (EDIT|MODIFY)\b/.test(header)) return true;
+  return isBundled(text);
+}
+
+function isBundled(text: string): boolean {
   if (BUNDLED.test(text)) return true;
   // Lines that hold many statements. One long string or picture doesn't count.
   const minified = text
@@ -70,6 +77,10 @@ export interface Unchecked {
 export class Project {
   readonly cwd: string;
   readonly files: ts.SourceFile[];
+  /** How much source code is checked. */
+  readonly characters: number;
+  /** Code that a tool wrote or another project owns, so its design isn't checked. */
+  readonly skipped: string[];
   /** What a clean result would otherwise hide. */
   readonly unchecked: Unchecked[];
   readonly skipsDeepFiles: boolean;
@@ -99,8 +110,30 @@ export class Project {
     const names = [
       ...new Set(paths.flatMap((p) => findSources(path.resolve(cwd, p)))),
     ].filter((f) => !isIgnored(f));
-    this.#own = new Set(names.map(posix));
+    // Decided on the text, because parsing a few hundred bundles takes gigabytes.
+    const ours: string[] = [];
+    const skipped: string[] = [];
+    const bundled = new Set<string>();
+    let characters = 0;
+    for (const name of names) {
+      const text = ts.sys.readFile(name) ?? "";
+      const isOurs =
+        !COPIED.test(text.slice(0, 600)) && !isGenerated(text, posix(name));
+      (isOurs ? ours : skipped).push(posix(name));
+      if (isOurs) characters += text.length;
+      if (!isOurs && isBundled(text)) bundled.add(posix(name));
+    }
+    this.#own = new Set(ours);
+    this.characters = characters;
+    this.skipped = skipped.map((f) => this.relative(f)).sort();
     const host = ts.createCompilerHost(this.#options);
+    host.jsDocParsingMode = ts.JSDocParsingMode.ParseForTypeErrors;
+    // Generated types still help to check the code that imports them. A bundle has none.
+    const parse = host.getSourceFile.bind(host);
+    host.getSourceFile = (name, ...rest) => {
+      checkMemory(WHILE_LOADING, characters);
+      return bundled.has(name) ? undefined : parse(name, ...rest);
+    };
     const deep = new Set<string>();
     if (skipDeepFiles) {
       const read = host.getSourceFile.bind(host);
@@ -112,16 +145,11 @@ export class Project {
         return undefined;
       };
     }
-    const program = ts.createProgram(names, this.#options, host);
+    const program = ts.createProgram(ours, this.#options, host);
     this.#checker = program.getTypeChecker();
     this.files = program
       .getSourceFiles()
-      .filter(
-        (f) =>
-          this.#own.has(f.fileName) &&
-          !COPIED.test(f.text.slice(0, 600)) &&
-          !isGenerated(f),
-      );
+      .filter((f) => this.#own.has(f.fileName));
     this.unchecked = [
       ...[...this.#own]
         .filter((name) => !program.getSourceFile(name))

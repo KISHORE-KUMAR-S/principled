@@ -1,7 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
 import { ClassModel } from "../class-model.ts";
-import { isMethodMember, namedFunctions, walk } from "../ast.ts";
+import { isMethodMember, namedFunctions, some, walk } from "../ast.ts";
 import {
   isInfrastructure,
   isTechnology,
@@ -109,13 +109,124 @@ function isKnownLate(
   });
 }
 
+/** `() => this.refresh()`, also inside an object of options. */
+function callsBack(value: ts.Node): boolean {
+  if (ts.isArrowFunction(value))
+    return some(value, (n) => n.kind === ts.SyntaxKind.ThisKeyword);
+  return (
+    ts.isObjectLiteralExpression(value) &&
+    value.properties.some(
+      (p) => ts.isPropertyAssignment(p) && callsBack(p.initializer),
+    )
+  );
+}
+
+/** `createParser() { return new Parser(); }`: a subclass or a test can replace it. */
+const isFactoryMethod = (node: ts.Node) => {
+  const method = ts.findAncestor(node, ts.isFunctionLike);
+  return (
+    method !== undefined &&
+    ts.isMethodDeclaration(method) &&
+    /^#?(create|make|build|select|choose)([A-Z]|$)/.test(
+      method.name.getText(),
+    ) &&
+    isHandedOut(node)
+  );
+};
+
 /** `new Tab(this)` is a part of its owner, and `new Reader(path)` needs a value that comes later. Nobody could pass those in. */
 const needsItsOwner = (node: ts.NewExpression, project: Project) =>
   (node.arguments ?? []).some(
     (a) =>
       a.kind === ts.SyntaxKind.ThisKeyword ||
+      callsBack(a) ||
       partsOf(a).some((p) => isKnownLate(p, project)),
   );
+
+/** `SlackInstallError` is named after a technology, but it only says what went wrong. */
+const isError = (node: ts.NewExpression) =>
+  /(Error|Exception)$/.test(node.expression.getText());
+
+/** The call that a new object, or a member of it, is passed to: `app.use("/x", new X().router)`. */
+function receivingMethod(node: ts.NewExpression): string | undefined {
+  let value: ts.Node = node;
+  while (ts.isPropertyAccessExpression(value.parent)) value = value.parent;
+  const { parent } = value;
+  return ts.isCallExpression(parent) &&
+    parent.expression !== value &&
+    ts.isPropertyAccessExpression(parent.expression)
+    ? parent.expression.name.text
+    : undefined;
+}
+
+/** `router.use("/users", new UserController().router)`: a router is where its controllers are put together. */
+const isMounted = (node: ts.NewExpression) =>
+  /^(use|route|register|mount)$/.test(receivingMethod(node) ?? "");
+
+/** `new SendMailTask().schedule(…)` is a message for a queue. Something else does the work, later. */
+const isQueued = (node: ts.NewExpression) =>
+  !COLLABORATOR.test(node.expression.getText()) &&
+  ts.isPropertyAccessExpression(node.parent) &&
+  ts.isCallExpression(node.parent.parent) &&
+  /^(schedule|enqueue|dispatch)([A-Z]|$)/.test(node.parent.name.text);
+
+/** `new Logger("orders")` and `new Logger(Orders.name)`: every class has its own, so nobody can pass in a shared one. */
+const isNamedLogger = (node: ts.NewExpression) => {
+  const [first] = node.arguments ?? [];
+  return (
+    /Logger$/.test(node.expression.getText()) &&
+    first !== undefined &&
+    (ts.isStringLiteralLike(first) ||
+      ts.isTemplateExpression(first) ||
+      (ts.isPropertyAccessExpression(first) && first.name.text === "name"))
+  );
+};
+
+/** `config.cache = new RedisCache()`, where `config` is a parameter: this is how a plugin passes it in. */
+function isPluggedIn(node: ts.NewExpression, project: Project): boolean {
+  const { parent } = node;
+  if (!ts.isBinaryExpression(parent) || parent.right !== node) return false;
+  let owner: ts.Expression = parent.left;
+  if (!ts.isPropertyAccessExpression(owner)) return false;
+  while (ts.isPropertyAccessExpression(owner)) owner = owner.expression;
+  return project.declarationsOf(owner).some(isGiven);
+}
+
+const BROWSER_OR_PROCESS =
+  /^(localStorage|sessionStorage|indexedDB|WebSocket|XMLHttpRequest|EventSource|process)$/;
+
+/** A SelectionManager or a job Queue that uses nothing but its own fields: a data structure with a grand name. */
+function onlyKeepsState(target: ClassModel, project: Project): boolean {
+  if (!/(Manager|Queue|Storage|Provider)$/.test(target.name)) return false;
+  if (target.isInjectable || isTechnology(target.name)) return false;
+  const { members, heritageClauses } = target.node;
+  if (heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword))
+    return false;
+  if (!members.some(ts.isPropertyDeclaration)) return false;
+  const isGivenService = members
+    .filter(ts.isConstructorDeclaration)
+    .flatMap((m) => [...m.parameters])
+    .some(
+      (p) =>
+        project.hasBehaviour(p.type) &&
+        // Options can hold a function without being a service.
+        !/(Options|Config|Settings|Props)\b/.test(p.type?.getText() ?? ""),
+    );
+  return !isGivenService && !members.some((m) => reachesOut(m, project));
+}
+
+/** Uses something imported, apart from a library for reactive values, or something of the browser or the process. */
+function reachesOut(node: ts.Node, project: Project): boolean {
+  if (ts.isTypeNode(node)) return false;
+  if (ts.isIdentifier(node)) {
+    const from = project.packageOf(node);
+    return (
+      BROWSER_OR_PROCESS.test(node.text) ||
+      (from !== undefined && !/^(rxjs|mobx)(\/|$)/.test(from))
+    );
+  }
+  return ts.forEachChild(node, (child) => reachesOut(child, project)) ?? false;
+}
 
 export const noNewService = defineRule({
   id: "dip/no-new-service",
@@ -153,6 +264,9 @@ export const noNewService = defineRule({
         if (!ts.isNewExpression(node)) return;
         if (isChoice(node) || isNestSetup(node)) return;
         if (isRegistered(node) || isDefault(node, project)) return;
+        if (isFactoryMethod(node) || isError(node)) return;
+        if (isMounted(node) || isQueued(node) || isNamedLogger(node)) return;
+        if (isPluggedIn(node, project)) return;
         if (needsItsOwner(node, project)) return;
         const declaration = project.classOf(node.expression);
         if (!declaration) {
@@ -160,7 +274,7 @@ export const noNewService = defineRule({
           return;
         }
         const target = new ClassModel(declaration, project);
-        if (target.isEntity) return;
+        if (target.isEntity || onlyKeepsState(target, project)) return;
         const owner = ts.findAncestor(node, ts.isClassDeclaration);
         // A singleton, or `static open() { return new X() }`.
         if (owner === declaration) return;
