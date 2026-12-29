@@ -131,7 +131,11 @@ export class ClassModel {
 
   /** Declares it in any way, including `abstract` and without a body. */
   declares(name: string) {
-    return this.node.members.some((m) => m.name?.getText() === name);
+    return this.member(name) !== undefined;
+  }
+
+  member(name: string) {
+    return this.node.members.find((m) => m.name?.getText() === name);
   }
 
   /** The declaration of a field that other code can write to, including `constructor(public x)`. */

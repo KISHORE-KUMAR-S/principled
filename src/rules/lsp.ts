@@ -26,6 +26,59 @@ function returnsNull(body: ts.Block) {
   );
 }
 
+/** Stand-ins for tests switch methods off on purpose. */
+const IN_TESTS = /(^|\/)(tests?|e2e|fixtures)\//;
+
+const returnTypeOf = (member: ts.ClassElement | undefined) =>
+  member && ts.isFunctionLike(member)
+    ? (member.type ?? ts.getJSDocReturnType(member))
+    : undefined;
+
+/** The answers a type allows: the parts of a union, also inside a Promise. */
+function answersOf(type: ts.TypeNode): ts.TypeNode[] {
+  if (ts.isUnionTypeNode(type)) return type.types.flatMap(answersOf);
+  if (ts.isParenthesizedTypeNode(type)) return answersOf(type.type);
+  if (
+    ts.isTypeReferenceNode(type) &&
+    type.typeName.getText() === "Promise" &&
+    type.typeArguments
+  )
+    return type.typeArguments.flatMap(answersOf);
+  return [type];
+}
+
+const valuesOf = (e: ts.Expression): ts.Expression[] =>
+  ts.isConditionalExpression(e)
+    ? [...valuesOf(e.whenTrue), ...valuesOf(e.whenFalse)]
+    : [e];
+
+/** True when `null` or `undefined` is a normal answer of the inherited method, by its type or by what it returns. */
+function canAnswer(inherited: ts.ClassElement | undefined, answer: string) {
+  const type = returnTypeOf(inherited);
+  if (type)
+    return answersOf(type).some(
+      (t) =>
+        t.getText() === answer ||
+        (ts.isJSDocNullableType(t) && answer === "null"), // `?string`
+    );
+  let found = false;
+  const visit = (n: ts.Node) => {
+    if (ts.isReturnStatement(n) && n.expression)
+      found ||= valuesOf(n.expression).some((v) => v.getText() === answer);
+    if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);
+  };
+  if (inherited) ts.forEachChild(inherited, visit);
+  return found;
+}
+
+/** What `{ return null; }` or `{ return undefined; }` answers. */
+function onlyAnswer(body: ts.Block) {
+  const [only] = body.statements;
+  return only && ts.isReturnStatement(only)
+    ? only.expression?.getText()
+    : undefined;
+}
+
 const callsSuper = (m: Method) => {
   let calls = false;
   walk(m.body, (n) => {
@@ -44,22 +97,29 @@ export const noRefusedOverride = defineRule({
   description: "A subclass does not switch off a method it inherits",
   severity: "error",
   options: {},
-  create: ({ report }) => ({
+  create: ({ project, report }) => ({
     class(c) {
+      if (IN_TESTS.test(project.relative(c.node.getSourceFile().fileName)))
+        return;
       for (const m of c.methods) {
         if (HOOKS.has(m.name) || !ts.isBlock(m.body)) continue;
         const base = inherited(c, m.name);
+        const declared = c.ancestors.map((a) => a.member(m.name)).find(Boolean);
         const isPlaceholder =
           base &&
           ts.isBlock(base.body) &&
-          (doesNothing(base.body) || onlyThrows(base.body));
+          (base.body.statements.length === 0 ||
+            doesNothing(base.body) ||
+            onlyThrows(base.body));
         const refuses =
           onlyThrows(m.body) &&
-          c.ancestors.some((a) => a.declares(m.name)) &&
+          declared !== undefined &&
+          returnTypeOf(declared)?.kind !== ts.SyntaxKind.NeverKeyword &&
           !(base && ts.isBlock(base.body) && onlyThrows(base.body));
         const ignores =
           base !== undefined &&
           !isPlaceholder &&
+          !canAnswer(declared, onlyAnswer(m.body) ?? "") &&
           (doesNothing(m.body) || returnsNull(m.body));
         if (refuses || ignores) {
           report(

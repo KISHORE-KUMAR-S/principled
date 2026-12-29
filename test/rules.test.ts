@@ -732,6 +732,30 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
             "import { Bird } from './bird'; class Penguin extends Bird { fly(): number { throw new Error('no'); } }",
         },
       ],
+      [
+        "throws, base is abstract",
+        file(
+          "abstract class A { abstract go(): Promise<void>; } class B extends A { async go() { throw new Error('not supported'); } }",
+        ),
+      ],
+      [
+        "returns null, which the base never does",
+        file(
+          "class A { go(): string { return x(); } } class B extends A { go(): any { return null; } }",
+        ),
+      ],
+      [
+        "returns null, which is only allowed deeper in the answer",
+        file(
+          "class A { go(): Promise<{ a: string | null }> { return x(); } } class B extends A { go(): any { return null; } }",
+        ),
+      ],
+      [
+        "returns undefined, where the base answers null",
+        file(
+          "class A { go(): string | null { return x(); } } class B extends A { go(): any { return undefined; } }",
+        ),
+      ],
     ],
     good: [
       [
@@ -744,6 +768,58 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
         "comment explains it",
         file(
           "class A { go() { x(); } } class B extends A { go() { /* nothing to do */ } }",
+        ),
+      ],
+      [
+        "null is a normal answer",
+        file(
+          "class A { async go(): Promise<string | null> { return x(); } } class B extends A { async go() { return null; } }",
+        ),
+      ],
+      [
+        "undefined is a normal answer of an abstract base's override",
+        file(
+          "abstract class A { abstract go(): string | undefined; } class B extends A { go(): string | undefined { return x(); } } class C extends B { go() { return undefined; } }",
+        ),
+      ],
+      [
+        "null is a normal answer, by JSDoc",
+        file(
+          "class A {\n/** @returns {string | null} */\ngo() { return x(); } } class B extends A { go() { return null; } }",
+          "src/a.js",
+        ),
+      ],
+      [
+        "null is a normal answer, by the short JSDoc form",
+        file(
+          "class A {\n/** @returns {?string} */\ngo() { return x(); } } class B extends A { go() { return null; } }",
+          "src/a.js",
+        ),
+      ],
+      [
+        "the base also answers null, without saying so in a type",
+        file(
+          "class A { go() { return this.child ? this.child.go() : null; } } class B extends A { go() { return null; } }",
+          "src/a.js",
+        ),
+      ],
+      [
+        "meant to throw",
+        file(
+          "class A { fail(m: string): never { x(m); throw new Error(m); } } class B extends A { fail(m: string): never { throw new TypeError(m); } }",
+        ),
+      ],
+      [
+        "the base only has a comment",
+        file(
+          "class A { go() { /* for subclasses */ } } class B extends A { go() {} }",
+        ),
+      ],
+      [
+        "a stand-in for a test",
+        file(
+          "class A { go() { x(); } } class FakeA extends A { go() { throw new Error('unexpected call'); } }",
+          "packages/a/tests/harness.ts",
         ),
       ],
     ],
