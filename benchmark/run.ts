@@ -26,23 +26,22 @@ const { values: o } = parseArgs({
 
 const chosen = samples.filter((s) => s.split === o.split);
 if (!chosen.length) throw new Error("--split must be tune or held-out");
-const asking = { runs: Number(o.runs), parallel: Number(o.parallel) };
+/** What `--reviewer` takes, and how to get each one. */
+const REVIEWERS: [
+  pattern: RegExp,
+  make: (name: string) => Reviewer | Promise<Reviewer>,
+][] = [
+  [/^principled$/, () => principled],
+  [/^principled@./, (name) => published(name.split("@")[1])],
+  [/^principled-ai$/, () => principledAi(o)],
+  [/^claude$/, () => claude(o)],
+  [/^claude-./, (model) => claude({ model, effort: o.effort })],
+];
 
-/** `principled`, `principled@0.1.0`, `principled-ai`, `claude` (see --model) or a model such as `claude-haiku-5-5`. */
-async function reviewerOf(name: string): Promise<{
-  review: Reviewer;
-  runs: number;
-  parallel: number;
-}> {
-  const once = { runs: 1, parallel: 1 };
-  if (name === "principled") return { review: principled, ...once };
-  if (name.startsWith("principled@"))
-    return { review: await published(name.split("@")[1]), ...once };
-  if (name === "principled-ai") return { review: principledAi(o), ...asking };
-  if (name === "claude") return { review: claude(o), ...asking };
-  if (name.startsWith("claude-"))
-    return { review: claude({ model: name, effort: o.effort }), ...asking };
-  throw new Error(`Unknown reviewer "${name}"`);
+function reviewerOf(name: string) {
+  const entry = REVIEWERS.find(([pattern]) => pattern.test(name));
+  if (!entry) throw new Error(`Unknown reviewer "${name}"`);
+  return entry[1](name);
 }
 
 const bad = chosen.filter((s) => s.principles.length);
@@ -51,11 +50,13 @@ console.log(
 );
 const rows: Record<string, object> = {};
 for (const name of o.reviewer.split(",")) {
-  const { review, runs, parallel } = await reviewerOf(name);
+  const review = await reviewerOf(name);
+  const isFree = /^principled(@|$)/.test(name);
+  const runs = isFree ? 1 : Number(o.runs);
   const results = await runAll(
     Array.from({ length: runs }, () => chosen).flat(),
     review,
-    parallel,
+    isFree ? 1 : Number(o.parallel),
   );
   rows[name === "claude" ? `${o.model} (${o.effort})` : name] = score(results);
   if (o.cases)

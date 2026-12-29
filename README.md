@@ -262,20 +262,31 @@ Both benchmarks call Claude through the Claude Code CLI with your own sign-in, s
 
 ```sh
 npm run benchmark -- --reviewer principled           # free, no Claude
-npm run benchmark -- --reviewer claude
+npm run benchmark -- --reviewer principled@0.1.0,principled@0.2.0   # versions from npm, also free
+npm run benchmark -- --reviewer claude-opus-5-6,claude-haiku-5-5
 npm run benchmark -- --split tune --cases            # shows each wrong answer
 ```
 
-Held-out results, one run each. The first row is from 2026-12-28, the others from 2026-12-29:
+Every published version of principled against the Claude models, on the held-out samples. One run each, on 2026-12-29, with medium effort for Claude:
 
-|                                | Problems found | False alarms |
-| ------------------------------ | -------------- | ------------ |
-| principled, first 29 rules     | 9/27 (33%)     | 0/20         |
-| principled, all rules          | 17/27 (63%)    | 0/20         |
-| principled with `--ai`         | 25/27 (93%)    | 0/20         |
-| Claude Opus 5.6, medium effort | 26/27 (96%)    | 0/20         |
+|                                        | Problems found | False alarms | Time per sample | Cost per 100 samples |
+| -------------------------------------- | -------------- | ------------ | --------------- | -------------------- |
+| principled 0.1.0                       | 17/27 (63%)    | 0/20         | under 1 s       | free                 |
+| principled 0.1.1                       | 17/27 (63%)    | 0/20         | under 1 s       | free                 |
+| principled 0.1.2                       | 17/27 (63%)    | 0/20         | under 1 s       | free                 |
+| principled 0.1.3                       | 17/27 (63%)    | 0/20         | under 1 s       | free                 |
+| principled 0.2.0                       | 17/27 (63%)    | 0/20         | under 1 s       | free                 |
+| principled 0.2.0, `--ai` with Opus 5.6 | 25/27 (93%)    | 0/20         | 4.0 s           | $2.57                |
+| Claude Haiku 5.5                       | 18/27 (67%)    | 0/20         | 2.8 s           | $0.07                |
+| Claude Sonnet 5.6                      | 23/27 (85%)    | 0/20         | 1.9 s           | $0.73                |
+| Claude Opus 5.6                        | 26/27 (96%)    | 0/20         | 1.7 s           | $1.36                |
 
-Claude's answers vary: in another run that day it found 25. On the `tune` set the rules find 84 of 86 with no false alarms, but they were written from those samples, so that number says little.
+- **The score hasn't changed since 0.1.0.** Later versions gave fewer false alarms on real code, which these small samples don't show. [The 100 projects](#100-popular-open-source-projects) do.
+- Before 0.1.0, the first 29 rules found 9 of 27.
+- Claude's answers vary: another run of Opus on the same samples found 25. The costs are at API prices; with a Claude plan, it counts towards your usage.
+- `--ai` costs more than Claude alone because it makes one request per file, and most samples have two files: 87 requests instead of 47. Each request costs about the same.
+- Claude Fable 5.2 wasn't tested, because it needs extra usage credits.
+- On the `tune` set the rules find 84 of 86 with no false alarms, but they were written from those samples, so that number says little.
 
 ### Real projects
 
