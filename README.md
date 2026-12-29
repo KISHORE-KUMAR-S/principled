@@ -4,6 +4,22 @@ A command-line linter for the **SOLID principles** and the **four pillars of OOP
 
 Supports **Angular**, **React** and **Next.js** on the frontend and **Node.js** (Express, Fastify, Koa, NestJS or plain) on the backend, in TypeScript or JavaScript.
 
+### Supported versions
+
+| Framework | Tested versions               | Newest one tested |
+| --------- | ----------------------------- | ----------------- |
+| Angular   | 12 to 22                      | 22.3.4            |
+| React     | 16 to 19                      | 19.3.1            |
+| Next.js   | 12 to 16 (App Router from 13) | 16.5.3            |
+| NestJS    | 8 to 12                       | 12.7.6            |
+| Express   | 4 and 5                       | 5.3.0             |
+| Fastify   | 4 and 5                       | 5.12.10           |
+| Koa       | 2 and 3                       | 3.3.1             |
+
+These were the newest stable releases on 2026-12-29. For each major version, a small app with planted problems was checked against the real packages: principled found all of them and didn't flag the correct code next to them. That covers the common ways to write each framework, not every feature. Other versions may work too, because principled reads your source code and doesn't run the framework.
+
+principled itself runs on **Node.js 20 or newer**. Its tests pass on 20, 22, 24 and 26.
+
 It finds warning signs. It can't prove that a design is good, so treat a clean run as a start, not a verdict.
 
 ## Use it
@@ -215,6 +231,7 @@ From then on, only new errors fail:
 - Sizes and counts are limits you choose, not facts about good design.
 - Template use is matched by name, so a name that also appears as plain text in the template counts as used.
 - `no-db-in-route` knows common database packages and connections exported as a variable. It doesn't follow a connection returned from a function.
+- `lsp/no-refused-override` skips folders named `test`, `tests`, `e2e` and `fixtures`, where stand-ins switch methods off on purpose.
 - The baseline remembers that a problem exists, not its size: a class already listed as too long can grow without a new warning.
 
 ## Benchmark against Claude
@@ -231,15 +248,16 @@ npm run benchmark -- --reviewer claude
 npm run benchmark -- --split tune --cases            # shows each wrong answer
 ```
 
-Held-out results, 2026-12-28, one run each:
+Held-out results, one run each. The first row is from 2026-12-28, the others from 2026-12-29:
 
 |                                | Problems found | False alarms |
 | ------------------------------ | -------------- | ------------ |
 | principled, first 29 rules     | 9/27 (33%)     | 0/20         |
 | principled, all rules          | 17/27 (63%)    | 0/20         |
+| principled with `--ai`         | 25/27 (93%)    | 0/20         |
 | Claude Opus 5.6, medium effort | 26/27 (96%)    | 0/20         |
 
-On the `tune` set the rules find 84 of 86, but they were written from those samples, so that number says little.
+Claude's answers vary: in another run that day it found 25. On the `tune` set the rules find 84 of 86 with no false alarms, but they were written from those samples, so that number says little.
 
 ### Real projects
 
@@ -250,7 +268,7 @@ npm run benchmark:projects -- --ask    # sends files without a saved answer to C
 
 List your projects in `benchmark/projects.local.json` as `{ "my-app": "/path/to/my-app" }`. It takes 6 files of at least 40 lines from each, always the same ones, chosen without looking at the findings. Real code has no answer key, so this measures agreement: Claude reviews every file twice, and is also compared with itself. The paths and answers stay out of git.
 
-Results on 11 projects (1,819 files, 66 of them compared), 2026-12-28:
+Results on 11 projects (1,818 files, 66 of them compared). The rules ran on 2026-12-29, Claude's saved answers are from 2026-12-28:
 
 |                            | Finds what Claude finds |
 | -------------------------- | ----------------------- |
@@ -258,7 +276,7 @@ Results on 11 projects (1,819 files, 66 of them compared), 2026-12-28:
 | principled, all rules      | 48%                     |
 | Claude, second review      | 90%                     |
 
-Of the 13 findings from the rules, 5 were in neither review by Claude. The answers cost $8.10 at API prices.
+Of the 10 findings from the rules, 2 were in neither review by Claude. The answers cost $8.10 at API prices.
 
 ### What this means
 
@@ -283,6 +301,7 @@ These are the 100 most-starred TypeScript and JavaScript projects on GitHub, lea
 | Did not finish           | 5, all out of memory                                    |
 
 - Of the 9,156 files that couldn't be parsed, 5,166 are in Node.js and 3,548 in webpack. Nearly all of those are test files for V8 and for webpack's parser, which use special or deliberately broken syntax. Another 323 are in React, which is written in Flow; principled reads TypeScript and JavaScript only.
+- All 227 errors from `lsp/no-refused-override` were reviewed one by one afterwards, by Claude. About a third were false alarms, mostly stand-ins for tests and methods where `null` is a normal answer. From the version after 0.1.1, the rule skips those, which leaves 154. The table below still shows the original numbers.
 - The other errors are 227 of `lsp/no-refused-override`, 158 of `abstraction/no-http-in-component` and 7 of `abstraction/no-db-in-route`.
 - Very large projects can run out of memory. Checking one app or package at a time needs less.
 - The projects' own dependencies weren't installed. With them, results can differ a little.
