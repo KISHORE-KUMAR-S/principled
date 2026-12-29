@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Sample } from "./samples.ts";
-import { GUIDANCE, askClaude, reviewWithClaude } from "../src/claude.ts";
+import { askClaude } from "../src/agents.ts";
+import { GUIDANCE, reviewWithAgent } from "../src/review.ts";
 import { openProject } from "../src/engine.ts";
 import { PRINCIPLES } from "../src/principles.ts";
 import { type Problem, lint, resolveConfig } from "../src/index.ts";
@@ -59,11 +60,14 @@ export const principledAi =
       const config = resolveConfig({ paths: ["."] }, cwd);
       const project = openProject(config, cwd);
       const { problems } = lint(config, cwd, project);
-      const review = await reviewWithClaude(project, askClaude(options));
+      const review = await reviewWithAgent(project, {
+        name: "claude",
+        ask: askClaude(options),
+      });
       return {
         found: principlesOf([...problems, ...review.problems]),
         ms: performance.now() - start,
-        usd: review.usd,
+        usd: review.usd ?? 0,
       };
     });
 

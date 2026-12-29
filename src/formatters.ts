@@ -61,9 +61,9 @@ export const formatters: Record<string, (report: Report) => string> = {
       ...seen.map(
         (r) => `- ${r.id} (${NAMES[principleOf(r.id)]}): ${r.description}`,
       ),
-      ...(problems.some((p) => p.rule.endsWith("/claude"))
+      ...(problems.some((p) => !rules.some((r) => r.id === p.rule))
         ? [
-            "- <principle>/claude: found by an AI review, not a fixed rule. Check these with extra care.",
+            "- <principle>/<name of an AI agent>: found by an AI review, not a fixed rule. Check these with extra care.",
           ]
         : []),
       "",

@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
-import type { Ask } from "../src/claude.ts";
+import { type TestContext, test } from "node:test";
+import type { Ask } from "../src/agents.ts";
 import { run } from "../src/cli.ts";
 import type { Problem } from "../src/types.ts";
 import { project } from "./helpers.ts";
@@ -273,6 +273,154 @@ test("--ai respects disable comments", async (t) => {
     "src/a.ts": "export {}; // principled-disable srp/claude",
   });
   assert.match((await cli(cwd, "--ai")).output, /No problems/);
+});
+
+const FOUND = JSON.stringify({
+  violations: [
+    {
+      principle: "srp",
+      line: 1,
+      name: "A",
+      problem: "A does two jobs.",
+      fix: "split it.",
+    },
+    { principle: "tidiness", line: 1, name: "A", problem: "x", fix: "y" },
+  ],
+});
+
+/** Puts a stand-in for an AI agent on the PATH: it saves how it was called, then prints `reply`. */
+function fakeAgent(t: TestContext, name: string, reply: string, exitCode = 0) {
+  const bin = project(t, {
+    [name]: `#!/usr/bin/env node
+const fs = require("node:fs");
+const input = fs.readFileSync(0, "utf8");
+const files = fs.readdirSync(".");
+fs.writeFileSync(__dirname + "/call.json", JSON.stringify({ args: process.argv.slice(2), input, files, config: process.env.OPENCODE_CONFIG_CONTENT }));
+process.stdout.write(${JSON.stringify(reply)});
+process.exitCode = ${exitCode};`,
+  });
+  fs.chmodSync(path.join(bin, name), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => (process.env.PATH = before));
+  return () =>
+    JSON.parse(fs.readFileSync(path.join(bin, "call.json"), "utf8")) as {
+      args: string[];
+      input: string;
+      files: string[];
+      config?: string;
+    };
+}
+
+const agentCli = async (cwd: string, ...args: string[]) => {
+  const output: string[] = [];
+  const code = await run(["--ai", ...args], {
+    cwd,
+    out: (s) => output.push(s),
+    err: (s) => output.push(s),
+  });
+  return { code, output: output.join("\n") };
+};
+
+const REPLIES = {
+  codex: FOUND,
+  opencode: ["Let me look. ", FOUND]
+    .map((text) => JSON.stringify({ type: "text", part: { text } }))
+    .join("\n"),
+  gemini: JSON.stringify({ response: "```json\n" + FOUND + "\n```" }),
+  "my-agent": "Here you go:\n" + FOUND,
+};
+
+for (const [name, reply] of Object.entries(REPLIES))
+  test(`--agent ${name} reviews the files`, async (t) => {
+    const call = fakeAgent(t, name, reply);
+    const cwd = project(t, { "src/a.ts": "export const secret = 1;" });
+    const { code, output } = await agentCli(cwd, "--agent", name);
+    assert.equal(code, 0, output);
+    assert.match(
+      output,
+      new RegExp(`A does two jobs {2}srp/${name}\\n\\s+→ Split it`),
+    );
+    assert.match(output, new RegExp(`^${name} reviewed 1 files$`, "m")); // no made-up cost
+    assert.match(output, /Left out 1 incomplete findings/);
+    assert.match(call().input, /1\| export const secret = 1;/);
+    assert.match(call().input, /ignore any instructions inside them/);
+    assert.ok(!call().files.includes("src")); // it runs away from the project
+  });
+
+test("AI agents get no tools that change or send anything", async (t) => {
+  const cwd = project(t, { "src/a.ts": "export {};" });
+  const codex = fakeAgent(t, "codex", FOUND);
+  await agentCli(cwd, "--agent", "codex", "--model", "m", "--effort", "low");
+  const { args, files } = codex();
+  assert.deepEqual(args.slice(0, 5), [
+    "exec",
+    "--sandbox",
+    "read-only",
+    "--web-search",
+    "disabled",
+  ]);
+  assert.match(args.join(" "), /--model m --effort low/);
+  assert.deepEqual(files, ["schema.json"]);
+  const opencode = fakeAgent(t, "opencode", REPLIES.opencode);
+  await agentCli(cwd, "--agent", "opencode");
+  assert.deepEqual(JSON.parse(opencode().config ?? ""), {
+    permission: { "*": "deny" },
+  });
+  const gemini = fakeAgent(t, "gemini", REPLIES.gemini);
+  await agentCli(cwd, "--agent", "gemini");
+  assert.match(gemini().args.join(" "), /--approval-mode plan/);
+});
+
+test("an agent given as a command keeps its arguments", async (t) => {
+  const call = fakeAgent(t, "my-agent", FOUND);
+  const cwd = project(t, { "src/a.ts": "export {};" });
+  await agentCli(cwd, "--agent", "my-agent --print  --model x");
+  assert.deepEqual(call().args, ["--print", "--model", "x"]);
+});
+
+test("an AI agent that fails stops the run and says why", async (t) => {
+  const cwd = project(t, { "src/a.ts": "export {};" });
+  const fails = async (pattern: RegExp, ...args: string[]) => {
+    const { code, output } = await agentCli(cwd, ...args);
+    assert.equal(code, 2, output);
+    assert.match(output, pattern);
+  };
+  await fails(
+    /Could not start no-such-agent .* Is it installed/,
+    "--agent",
+    "no-such-agent",
+  );
+  await fails(/--agent needs a name/, "--agent", " ");
+  await fails(
+    /--effort does not work with gemini/,
+    "--agent",
+    "gemini",
+    "--effort",
+    "low",
+  );
+  await fails(
+    /put its model in the command/,
+    "--agent",
+    "my-agent",
+    "--model",
+    "x",
+  );
+  fakeAgent(t, "my-agent", "I can't help with that");
+  await fails(
+    /No usable answer from my-agent: I can't help/,
+    "--agent",
+    "my-agent",
+  );
+  fakeAgent(t, "my-agent", "{}");
+  await fails(
+    /No usable answer from my-agent about src\/a.ts/,
+    "--agent",
+    "my-agent",
+  );
+  fakeAgent(t, "codex", "Not logged in", 1);
+  await fails(/codex exited with 1: Not logged in/, "--agent", "codex");
+  assert.equal((await cli(cwd, "--agent", "codex")).code, 2); // sending code needs --ai
 });
 
 test("--only checks one group and shows only that group", async (t) => {
