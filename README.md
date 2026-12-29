@@ -195,6 +195,8 @@ Each rule starts with the short name of the principle it belongs to, for example
 
 `paths` and `ignore` take files and folders, not patterns such as `src/**`. A value of the wrong form stops the run with exit code 2, so that no rule is off by accident.
 
+These files are skipped without being listed: `node_modules` and build folders, tests (`*.test.*`, `*.spec.*`), Storybook stories, bundled or minified code, and files marked `@generated` or `DO NOT EDIT` at the top.
+
 To accept one case in the code, say why:
 
 ```ts
@@ -305,6 +307,7 @@ These are the 100 most-starred TypeScript and JavaScript projects on GitHub, lea
 - Of the 9,156 files that couldn't be parsed, 5,166 are in Node.js and 3,548 in webpack. Nearly all of those are test files for V8 and for webpack's parser, which use special or deliberately broken syntax. Another 323 are in React, which is written in Flow; principled reads TypeScript and JavaScript only.
 - All 227 errors from `lsp/no-refused-override` were reviewed one by one afterwards, by Claude. About a third were false alarms, mostly stand-ins for tests and methods where `null` is a normal answer. From 0.1.2, the rule skips those, which leaves 154. The table below still shows the original numbers.
 - All 158 errors from `abstraction/no-http-in-component` were reviewed the same way. 6 were false alarms: `fetch(dataUrl)` and similar calls, which convert data that is already in memory. From 0.1.2, the rule skips 5 of them, which leaves 153.
+- Of the warnings, Claude read a random sample of 345, from the 12 rules that give 90% of them. How often they were wrong depends on the rule: about 1 in 6 for `srp/function-size`, 1 in 3 for `ocp/no-type-chain` and 1 in 2 for `dip/no-new-service`. From 0.1.3, the most common causes are fixed. On 12 of these projects that took findings from 4,391 to 3,634. The table still shows the older counts.
 - The other errors are 227 of `lsp/no-refused-override`, 158 of `abstraction/no-http-in-component` and 7 of `abstraction/no-db-in-route`.
 - Very large projects can run out of memory. Checking one app or package at a time needs less.
 - The projects' own dependencies weren't installed. With them, results can differ a little.

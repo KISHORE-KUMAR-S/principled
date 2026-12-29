@@ -27,8 +27,10 @@ const isTable = (node: ts.Node) =>
   ts.isArrayLiteralExpression(node) ||
   (ts.isJsxElement(node) && node.openingElement.tagName.getText() === "svg");
 
-/** The lines, without the longest table, menu or drawing written out inside. Splitting one makes nothing clearer. Functions longer than `max` in it do count. */
-export function lineCountWithoutTable(node: ts.Node, max: number): number {
+/** Over `max` lines, unless most of them are one table, menu or drawing: splitting that makes nothing clearer. Functions over `max` lines inside it do count. */
+export function isTooLong(node: ts.Node, max: number): boolean {
+  const total = lineCount(node);
+  if (total <= max) return false;
   let longest = 0;
   const visit = (n: ts.Node) => {
     if (!isTable(n)) {
@@ -45,7 +47,7 @@ export function lineCountWithoutTable(node: ts.Node, max: number): number {
     longest = Math.max(longest, lines);
   };
   visit(node);
-  return lineCount(node) - longest;
+  return longest <= total / 2 || total - longest > max;
 }
 
 export function hasModifier(node: ts.Node, kind: ts.SyntaxKind) {

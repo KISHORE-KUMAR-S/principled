@@ -1,8 +1,8 @@
 import ts from "typescript";
 import {
   HOOKS,
+  isTooLong,
   lineCount,
-  lineCountWithoutTable,
   namedFunctions,
   rootOf,
   walk,
@@ -12,9 +12,6 @@ import { outsideSystems } from "../packages.ts";
 import { isRoute } from "../routes.ts";
 import type { Project } from "../project.ts";
 import { defineRule } from "../types.ts";
-
-const isTooLong = (node: ts.Node, max: number) =>
-  lineCount(node) > max && lineCountWithoutTable(node, max) > max;
 
 export const classSize = defineRule({
   id: "srp/class-size",

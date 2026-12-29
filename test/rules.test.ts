@@ -631,6 +631,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "srp/function-size": {
     bad: [
       [
+        "just over the limit, with a small object",
+        file(
+          `function f() {\n${lines(90)}return {\n${"a: 1,\n".repeat(12)}};\n}`,
+        ),
+      ],
+      [
         "a long function inside an object",
         file(`function plugin() {
 return { load() {
@@ -1015,6 +1021,24 @@ ${"<path/>\n".repeat(120)}</svg>;
     ],
     good: [
       [
+        "a default chosen with ? :",
+        file(
+          "class ApiClient { load() {} } class A { api: ApiClient; constructor(api?: ApiClient) { this.api = !api ? new ApiClient() : api; } }",
+        ),
+      ],
+      [
+        "a default from optional settings",
+        file(
+          "class ApiClient { load() {} } class A { api: ApiClient; constructor(o?: { api?: ApiClient }) { this.api = (o && o.api) || new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a list of every implementation",
+        file(
+          "class ApiClient { load() {} } class MailClient { load() {} } class A { all = [new ApiClient(), new MailClient()]; }",
+        ),
+      ],
+      [
         "creates itself, as a singleton",
         file(
           "class ApiClient { static #one?: ApiClient; load() {} static get() { const one = new ApiClient(); return (ApiClient.#one ??= one); } }",
@@ -1232,6 +1256,12 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "a parser that also tests letters",
+        file(
+          "function f(c) { if (c === '/') { a(); } else if (c === 'b') { b(); } else if (c === 'f') { c(); } else if (c === 'n') { d(); } else if (c === 'r') { e(); } }",
+        ),
+      ],
       [
         "a parser testing each character",
         file(

@@ -169,6 +169,7 @@ interface Chain {
   bodies: ts.Node[];
   /** What happens when none of the names match: the last `else`, or the return after the last `if`. */
   otherwise?: ts.Node;
+  isParser?: boolean;
 }
 
 /** `ch === "{"`: the characters of a language are fixed, so a parser has to test each one. */
@@ -202,17 +203,17 @@ function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
         !(
           ts.isStringLiteralLike(tested.against) ||
           isEnumMember(tested.against, project)
-        ) ||
-        isPunctuation(tested.against)
+        )
       )
         continue;
       const key = tested.value.getText();
       last = chains.get(key) ?? { value: tested.value, bodies: [] };
       last.bodies.push(n.thenStatement);
+      if (isPunctuation(tested.against)) last.isParser = true;
       chains.set(key, last);
     }
   }
-  return [...chains.values()];
+  return [...chains.values()].filter((c) => !c.isParser);
 }
 
 function isEnumMember(node: ts.Expression, project: Project) {

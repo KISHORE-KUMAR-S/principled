@@ -1,7 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
 import { ClassModel } from "../class-model.ts";
-import { isMethodMember, namedFunctions, rootOf, walk } from "../ast.ts";
+import { isMethodMember, namedFunctions, walk } from "../ast.ts";
 import {
   isInfrastructure,
   isTechnology,
@@ -43,18 +43,30 @@ const isNestSetup = ({ parent }: ts.Node) =>
         parent.expression.name.text,
       )));
 
-/** `given ?? new X()` and `constructor(x = new X())`: callers can already pass in another one. */
+/** `given ?? new X()`, `given ? given : new X()` and `constructor(x = new X())`: callers can already pass in another one. */
 function isDefault(node: ts.NewExpression, project: Project): boolean {
   const { parent } = node;
   if (ts.isParameter(parent) || ts.isBindingElement(parent)) return true;
-  return (
+  const isOr =
     ts.isBinaryExpression(parent) &&
     [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(
       parent.operatorToken.kind,
-    ) &&
-    project.declarationsOf(rootOf(parent.left)).some(isGiven)
+    );
+  const instead = isOr
+    ? parent.left
+    : ts.isConditionalExpression(parent)
+      ? [parent.whenTrue, parent.whenFalse].find((n) => n !== node)
+      : undefined;
+  return (
+    instead !== undefined &&
+    partsOf(instead).some((p) => project.declarationsOf(p).some(isGiven))
   );
 }
+
+/** `[new Slack(), new Discord()]`: a list of every implementation is where they are put together. */
+const isRegistered = ({ parent }: ts.NewExpression) =>
+  ts.isArrayLiteralExpression(parent) &&
+  parent.elements.filter(ts.isNewExpression).length > 1;
 
 /** A parameter, also when it is taken apart: `({ a }) => …`. */
 const isGiven = (declaration: ts.Node): boolean =>
@@ -140,7 +152,8 @@ export const noNewService = defineRule({
       node(node) {
         if (!ts.isNewExpression(node)) return;
         if (isChoice(node) || isNestSetup(node)) return;
-        if (isDefault(node, project) || needsItsOwner(node, project)) return;
+        if (isRegistered(node) || isDefault(node, project)) return;
+        if (needsItsOwner(node, project)) return;
         const declaration = project.classOf(node.expression);
         if (!declaration) {
           checkUnresolved(node);
