@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "description": "Linter for the SOLID principles and the four pillars of OOP in Angular, React, Next.js and Node.js",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KISHORE-KUMAR-S/principled.git"
+  },
   "type": "module",
   "bin": {
     "principled": "dist/bin.js"
