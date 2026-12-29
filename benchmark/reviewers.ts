@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +51,32 @@ export const principled: Reviewer = (sample) =>
       usd: 0,
     };
   });
+
+/** The rules of a version on npm, such as "0.1.0", run the way a user would. */
+export function published(version: string): Reviewer {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "principled-version-"));
+  process.on("exit", () => fs.rmSync(folder, { recursive: true }));
+  fs.writeFileSync(path.join(folder, "package.json"), "{}");
+  execFileSync("npm", ["install", "--silent", `principled@${version}`], {
+    cwd: folder,
+  });
+  const bin = path.join(folder, "node_modules/principled/dist/bin.js");
+  return (sample) =>
+    inTemporaryProject(sample, (cwd) => {
+      const start = performance.now();
+      const { status, stdout, stderr } = spawnSync(
+        process.execPath,
+        [bin, "--format", "json", "."],
+        { cwd, encoding: "utf8" },
+      );
+      if (status !== 0 && status !== 1) throw new Error(stderr);
+      return {
+        found: principlesOf(JSON.parse(stdout) as Problem[]),
+        ms: performance.now() - start,
+        usd: 0,
+      };
+    });
+}
 
 /** principled --ai: the rules and a Claude review of every file. */
 export const principledAi =

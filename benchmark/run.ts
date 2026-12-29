@@ -5,6 +5,7 @@ import {
   claude,
   principled,
   principledAi,
+  published,
 } from "./reviewers.ts";
 import { type Sample, samples } from "./samples.ts";
 
@@ -25,22 +26,24 @@ const { values: o } = parseArgs({
 
 const chosen = samples.filter((s) => s.split === o.split);
 if (!chosen.length) throw new Error("--split must be tune or held-out");
-const reviewers: Record<
-  string,
-  { review: Reviewer; runs: number; parallel: number }
-> = {
-  principled: { review: principled, runs: 1, parallel: 1 },
-  "principled-ai": {
-    review: principledAi(o),
-    runs: Number(o.runs),
-    parallel: Number(o.parallel),
-  },
-  claude: {
-    review: claude(o),
-    runs: Number(o.runs),
-    parallel: Number(o.parallel),
-  },
-};
+const asking = { runs: Number(o.runs), parallel: Number(o.parallel) };
+
+/** `principled`, `principled@0.1.0`, `principled-ai`, `claude` (see --model) or a model such as `claude-haiku-5-5`. */
+function reviewerOf(name: string): {
+  review: Reviewer;
+  runs: number;
+  parallel: number;
+} {
+  const once = { runs: 1, parallel: 1 };
+  if (name === "principled") return { review: principled, ...once };
+  if (name.startsWith("principled@"))
+    return { review: published(name.split("@")[1]), ...once };
+  if (name === "principled-ai") return { review: principledAi(o), ...asking };
+  if (name === "claude") return { review: claude(o), ...asking };
+  if (name.startsWith("claude-"))
+    return { review: claude({ model: name, effort: o.effort }), ...asking };
+  throw new Error(`Unknown reviewer "${name}"`);
+}
 
 const bad = chosen.filter((s) => s.principles.length);
 console.log(
@@ -48,7 +51,7 @@ console.log(
 );
 const rows: Record<string, object> = {};
 for (const name of o.reviewer.split(",")) {
-  const { review, runs, parallel } = reviewers[name];
+  const { review, runs, parallel } = reviewerOf(name);
   const results = await runAll(
     Array.from({ length: runs }, () => chosen).flat(),
     review,
