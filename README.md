@@ -38,7 +38,7 @@ To use a version that isn't on npm, make a package file here and add that to you
 cd /path/to/principled && npm install     # also builds dist/
 npm pack --pack-destination /path/to/your-project/tools
 cd /path/to/your-project
-npm install --save-dev ./tools/principled-0.1.3.tgz
+npm install --save-dev ./tools/principled-0.2.0.tgz
 ```
 
 Commit the file in `tools/`, so your team and CI can install it too. For a new version, raise `version` in this project's `package.json` first, because npm remembers the contents of each version.
@@ -209,7 +209,7 @@ Each rule starts with the short name of the principle it belongs to, for example
 
 `paths` and `ignore` take files and folders, not patterns such as `src/**`. A value of the wrong form stops the run with exit code 2, so that no rule is off by accident.
 
-These files are not checked: `node_modules` and build folders, tests (`*.test.*`, `*.spec.*`), Storybook stories, bundled or minified code, and files marked `@generated` or `DO NOT EDIT` at the top. `--skipped` lists the generated and copied ones.
+These files are not checked: `node_modules` and build folders, tests (`*.test.*`, `*.spec.*`, `*.e2e.*`, and longer endings such as `*.e2e-spec.*`), Storybook stories, bundled or minified code, and files marked `@generated` or `DO NOT EDIT` at the top. `--skipped` lists the generated and copied ones.
 
 To accept one case in the code, say why:
 
@@ -300,7 +300,7 @@ Of the 10 findings from the rules, 2 were in neither review by Claude. The answe
 
 - The newer rules nearly doubled the score on the small samples, but made no difference on these 66 real files. What is left there depends on meaning, such as a small dashboard component that also signs people in.
 - The rules are not equal to Claude: they miss about a third of the small samples and half of what Claude finds in real code.
-- `--ai` closes that gap, because it asks Claude.
+- `--ai` with Claude closes that gap. Other agents weren't measured.
 - The samples are short and written by Claude, which favours Claude. The real-code set is small, so read its percentages as rough.
 
 ### 100 popular open-source projects
@@ -321,7 +321,7 @@ These are the 100 most-starred TypeScript and JavaScript projects on GitHub, lea
 - Of the 9,156 files that couldn't be parsed, 5,166 are in Node.js and 3,548 in webpack. Nearly all of those are test files for V8 and for webpack's parser, which use special or deliberately broken syntax. Another 323 are in React, which is written in Flow; principled reads TypeScript and JavaScript only.
 - All 227 errors from `lsp/no-refused-override` were reviewed one by one afterwards, by Claude. About a third were false alarms, mostly stand-ins for tests and methods where `null` is a normal answer. From 0.1.2, the rule skips those, which leaves 154. The table below still shows the original numbers.
 - All 158 errors from `abstraction/no-http-in-component` were reviewed the same way. 6 were false alarms: `fetch(dataUrl)` and similar calls, which convert data that is already in memory. From 0.1.2, the rule skips 5 of them, which leaves 153.
-- Of the warnings, Claude read a random sample of 345, from the 12 rules that give 90% of them. How often they were wrong depends on the rule: about 1 in 6 for `srp/function-size`, 1 in 3 for `ocp/no-type-chain` and 1 in 2 for `dip/no-new-service`. From 0.1.3, the most common causes are fixed. On 12 of these projects that took findings from 4,391 to 3,634, and on 10 projects outside this list from 6,440 to 5,865, with all errors still found. The table still shows the older counts.
+- Of the warnings, Claude read a random sample of 345, from the 12 rules that give 90% of them. How often they were wrong depends on the rule: about 1 in 6 for `srp/function-size`, 1 in 3 for `ocp/no-type-chain` and 1 in 2 for `dip/no-new-service`. From 0.1.3, the most common causes are fixed. On 12 of these projects that took findings from 4,391 to 3,634, and on 10 projects outside this list from 6,440 to 5,865, with all errors still found. From 0.2.0, about 1 in 5 warnings from `ocp/no-type-chain` and 1 in 10 from `dip/no-new-service` looked wrong, in samples from other projects. The table still shows the older counts.
 - The other errors are 227 of `lsp/no-refused-override`, 158 of `abstraction/no-http-in-component` and 7 of `abstraction/no-db-in-route`.
 - Very large projects can run out of memory. Checking one app or package at a time needs less. From 0.2.0, minified files no longer take up memory, and a project that is still too large stops with exit code 2 and says what to do.
 - The projects' own dependencies weren't installed. With them, results can differ a little.
@@ -453,22 +453,22 @@ GitHub Actions checks every push on Node 24 and Node 20 (`.github/workflows/chec
 
 ### Release
 
-Each version has its own branch, such as `release/0.1.3`:
+Each version has its own branch, such as `release/0.2.0`:
 
 ```sh
-git switch -c release/0.1.3 main
-npm version 0.1.3 --no-git-tag-version   # raises the version, without a tag
+git switch -c release/0.2.0 main
+npm version 0.2.0 --no-git-tag-version   # raises the version, without a tag
 ```
 
-Write the release notes in `.github/release-notes/v0.1.3.md`. Without that file, the GitHub release only links to the changes. Commit and push the branch, which runs the checks.
+Write the release notes in `.github/release-notes/v0.2.0.md`. Without that file, the GitHub release only links to the changes. Commit and push the branch, which runs the checks.
 
 When the version is ready, merge the branch and tag `main`:
 
 ```sh
 git switch main
-git merge --no-ff release/0.1.3
-git tag -a v0.1.3 -m "principled 0.1.3"
-git push --atomic origin main v0.1.3
+git merge --no-ff release/0.2.0
+git tag -a v0.2.0 -m "principled 0.2.0"
+git push --atomic origin main v0.2.0
 ```
 
 The tag starts `.github/workflows/release.yml`. It runs all the checks, publishes to npm and writes a GitHub release. If a check fails, nothing is published.
