@@ -976,6 +976,61 @@ ${"<path/>\n".repeat(120)}</svg>;
   "dip/no-new-service": {
     bad: [
       [
+        "a job class that does the work itself",
+        {
+          "src/job.ts":
+            "import axios from 'axios'; export class SendMailTask { run() { return axios.get('x'); } }",
+          "src/a.ts":
+            "import { SendMailTask } from './job'; class A { go() { return new SendMailTask().run(); } }",
+        },
+      ],
+      [
+        "a client that queues something",
+        file(
+          "class QueueClient { schedule() {} } class A { go() { new QueueClient().schedule(); } }",
+        ),
+      ],
+      [
+        "a logger without a name",
+        file(
+          "class AppLogger { info() {} } class A { log = new AppLogger(); }",
+        ),
+      ],
+      [
+        "put on its own object",
+        file(
+          "class ApiClient { load() {} } class A { options: { api?: ApiClient } = {}; init() { this.options.api = new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a manager that uses another module",
+        {
+          "src/m.ts":
+            "import { sessions } from './db'; export class SessionManager { count() { return sessions.length; } }",
+          "src/db.ts": "export const sessions: string[] = [];",
+          "src/a.ts":
+            "import { SessionManager } from './m'; class A { sessions = new SessionManager(); }",
+        },
+      ],
+      [
+        "a manager that is given a service",
+        {
+          "src/m.ts":
+            "export interface Db { find(): string } export class SessionManager { constructor(private db: Db) {} find() { return this.db.find(); } }",
+          "src/a.ts":
+            "import { SessionManager, type Db } from './m'; class A { sessions: SessionManager; constructor(db: Db) { this.sessions = new SessionManager(db); } }",
+        },
+      ],
+      [
+        "a class that calls fetch",
+        {
+          "src/m.ts": "export class Loader { load() { return fetch('x'); } }",
+          "src/a.ts":
+            "import { Loader } from './m'; class A { loader = new Loader(); }",
+        },
+      ],
+
+      [
         "a create method that keeps it for itself",
         file(
           "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { createOrder() { const api = new ApiClient('x'); api.load(); } }",
@@ -1032,6 +1087,62 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "an error named after a technology",
+        {
+          "src/e.ts": "export class SlackInstallError extends Error {}",
+          "src/a.ts":
+            "import { SlackInstallError } from './e'; class A { go() { throw new SlackInstallError('x'); } }",
+        },
+      ],
+      [
+        "a controller mounted on a router",
+        {
+          "src/c.ts": "export class UserController { router = {}; list() {} }",
+          "src/a.ts":
+            "import { UserController } from './c'; class Api { app: any; constructor(app: any) { this.app = app; this.app.use('/users', new UserController().router); } }",
+        },
+      ],
+      [
+        "a job put on a queue",
+        {
+          "src/job.ts":
+            "import axios from 'axios'; export class SendMailTask { schedule(to: string) { return axios.get(to); } }",
+          "src/a.ts":
+            "import { SendMailTask } from './job'; class A { async go() { await new SendMailTask().schedule('x'); } }",
+        },
+      ],
+      [
+        "a logger with the name of its owner",
+        file(
+          "class AppLogger { constructor(name: string) {} info() {} } class A { log = new AppLogger('a'); } class B { log = new AppLogger(B.name); }",
+        ),
+      ],
+      [
+        "plugged into the settings it was given",
+        file(
+          "class ApiClient { load() {} } class Plugin { static configure(config: { api: { client?: ApiClient } }) { config.api.client = new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a manager that only keeps state",
+        {
+          "src/m.ts":
+            "import { Subject } from 'rxjs'; export interface Options { many: boolean } export class SelectionManager { changes = new Subject(); #items: string[] = []; constructor(private o: Options) {} add(i: string) { if (this.o.many) this.#items.push(i); } }",
+          "src/a.ts":
+            "import { SelectionManager } from './m'; class A { selection = new SelectionManager({ many: true }); }",
+        },
+      ],
+      [
+        "a class whose own parameter is called fetch",
+        {
+          "src/m.ts":
+            "export class Loader { load(fetch: () => string) { return fetch(); } }",
+          "src/a.ts":
+            "import { Loader } from './m'; class A { loader = new Loader(); }",
+        },
+      ],
+
       [
         "a method that selects one",
         {

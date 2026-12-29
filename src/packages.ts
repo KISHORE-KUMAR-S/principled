@@ -34,7 +34,11 @@ export function outsideSystems(node: ts.Node, project: Project): Set<string> {
       const isFetch =
         n.text === "fetch" &&
         ts.isCallExpression(n.parent) &&
-        n.parent.expression === n;
+        n.parent.expression === n &&
+        // A parameter with that name was passed in.
+        !project
+          .declarationsOf(n)
+          .some((d) => ts.isParameter(d) || ts.isBindingElement(d));
       const kind = isFetch ? "HTTP" : kindOf(project.packageOf(n) ?? "");
       if (kind) kinds.add(kind);
     }
