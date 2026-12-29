@@ -830,6 +830,23 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     ],
     good: [
       [
+        "a mapper creates a database entity",
+        {
+          "src/user.ts":
+            "import { Column, Entity } from 'typeorm'; @Entity() export class UserEntity { @Column() name = ''; }",
+          "src/a.ts":
+            "import { UserEntity } from './user'; class UserMapper { map(name: string) { const user = new UserEntity(); user.name = name; return user; } }",
+        },
+      ],
+      [
+        "registered with NestJS at startup",
+        {
+          "src/s.ts": `${angular}@Injectable() export class TimingInterceptor {}`,
+          "src/main.ts":
+            "import { TimingInterceptor } from './s'; function bootstrap(app: any) { app.useGlobalInterceptors(new TimingInterceptor()); }",
+        },
+      ],
+      [
         "picks an implementation",
         {
           "src/a.ts": "export class AStore { go() {} }",
@@ -983,6 +1000,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "encapsulation/no-bypassed-check": {
     bad: [
       [
+        "checked before adding to a public list",
+        file(
+          "class A { items: number[] = []; add(n: number) { if (n < 0) throw new Error(); this.items.push(n); } }",
+        ),
+      ],
+      [
         "checked, but public",
         file(
           "class A { n = 0; set(n: number) { if (n < 0) throw new Error(); this.n = n; } }",
@@ -997,6 +1020,24 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "only a callback throws",
+        file(
+          "class A { open = true; api: any; close() { this.api = () => { throw new Error('closed'); }; this.open = false; } }",
+        ),
+      ],
+      [
+        "throws only after the write",
+        file(
+          "class A { n = 0; load(ok: boolean) { this.n = 1; if (!ok) throw new Error(); } }",
+        ),
+      ],
+      [
+        "calls a method of the project's own class",
+        file(
+          "class Cursor { set(s: string) { x(s); } } class A { cursor = new Cursor(); go(s: string) { if (!s) throw new Error(); this.cursor.set(s); } }",
+        ),
+      ],
       [
         "private",
         file(
@@ -1113,11 +1154,23 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "inheritance/no-extends-for-reuse": {
     bad: [
       [
+        "an entity extends a logger",
+        file(
+          "declare const Entity: any; class Logger { log() {} } @Entity() class Order extends Logger {}",
+        ),
+      ],
+      [
         "extends a logger",
         file("class Logger { log() {} } class Order extends Logger {}"),
       ],
     ],
     good: [
+      [
+        "entities share mapped members",
+        file(
+          "declare const Entity: any, AfterLoad: any; class EntityHelper { type = ''; @AfterLoad() setType() { this.type = 'x'; } } @Entity() class User extends EntityHelper {}",
+        ),
+      ],
       [
         "is a logger",
         file("class Logger { log() {} } class FileLogger extends Logger {}"),
@@ -1127,6 +1180,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "encapsulation/no-outside-write": {
     bad: [
       [
+        "adds to another object's Set",
+        file(
+          "class Fonts { loaded = new Set<string>(); load() { x(); } } function f(fonts: Fonts) { fonts.loaded.add('a'); }",
+        ),
+      ],
+      [
         "assignment",
         file(
           "class Account { balance = 0; pay() { x(); } } function f(a: Account) { a.balance -= 1; }",
@@ -1134,6 +1193,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "calls a method of the project's own class",
+        file(
+          "class Cursor { set = (s: string) => { x(s); }; } class App { cursor = new Cursor(); go() { x(); } } function f(app: App) { app.cursor.set('grab'); }",
+        ),
+      ],
       [
         "data class",
         file("class Point { x = 0; } function f(p: Point) { p.x = 1; }"),

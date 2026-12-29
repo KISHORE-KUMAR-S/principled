@@ -112,6 +112,12 @@ export class Project {
     return !declarations?.length || declarations.some((d) => this.isOwn(d));
   }
 
+  /** True for an object of the project's own class, where `x.add()` calls that class's method. */
+  isOwnObject(node: ts.Node): boolean {
+    const declarations = this.typeOf(node).getSymbol()?.declarations ?? [];
+    return declarations.some((d) => ts.isClassLike(d) && this.isOwn(d));
+  }
+
   /** Every class in the project. */
   get classes(): readonly ts.ClassDeclaration[] {
     if (!this.#classes) {

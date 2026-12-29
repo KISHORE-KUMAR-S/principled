@@ -4,6 +4,16 @@ import ts from "typescript";
 import type { Project } from "./project.ts";
 import { hasModifier, walk } from "./ast.ts";
 
+// TypeORM, MikroORM, Mongoose and Sequelize.
+const ENTITY_DECORATORS = [
+  "Entity",
+  "ChildEntity",
+  "ViewEntity",
+  "Embeddable",
+  "Schema",
+  "Table",
+];
+
 const SERVICE_NAME = /(Service|Repository|Store|Controller|Manager|Gateway)$/;
 
 export interface Method {
@@ -55,6 +65,18 @@ export class ClassModel {
   /** Marked as a service, or named like one (plain Node.js has no decorator to go by). */
   get isService() {
     return this.isInjectable || (!this.isView && SERVICE_NAME.test(this.name));
+  }
+
+  /** A database record: code creates it with `new`, and the database library reads its members. */
+  get isEntity() {
+    return ENTITY_DECORATORS.some((d) => this.decorators.has(d));
+  }
+
+  /** A library finds these members through inheritance, so a private field can't replace the base class. */
+  get hasDecoratedMembers() {
+    return this.node.members.some(
+      (m) => ts.canHaveDecorators(m) && ts.getDecorators(m)?.length,
+    );
   }
 
   /** What the parent template sets: `@Input() x` and `x = input()`. */

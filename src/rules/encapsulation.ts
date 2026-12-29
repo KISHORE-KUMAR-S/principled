@@ -49,23 +49,33 @@ export const noExposedState = defineRule({
   }),
 });
 
+/** Where a method first refuses to go on. A `throw` in a callback runs later, so it checks nothing here. */
+function firstThrow(body: ts.Node): number {
+  let first = Infinity;
+  const visit = (n: ts.Node) => {
+    if (ts.isFunctionLike(n)) return;
+    if (ts.isThrowStatement(n)) first = Math.min(first, n.getStart());
+    ts.forEachChild(n, visit);
+  };
+  visit(body);
+  return first;
+}
+
 export const noBypassedCheck = defineRule({
   id: "encapsulation/no-bypassed-check",
   description:
     "A field that a method checks before writing is not also writable from outside",
   severity: "warn",
   options: {},
-  create: ({ report }) => ({
+  create: ({ project, report }) => ({
     class(c) {
       if (c.isView) return;
       const reported = new Set<string>();
       for (const m of c.methods) {
-        let throws = false;
-        walk(m.body, (n) => {
-          if (ts.isThrowStatement(n)) throws = true;
-        });
-        if (!throws) continue;
+        const checkedAt = firstThrow(m.body);
         for (const { target, kind } of writesIn(m.body)) {
+          if (target.getStart() < checkedAt) continue;
+          if (kind === "collection" && project.isOwnObject(target)) continue;
           const name = target.name.text;
           const field = c.openField(name);
           const isOpen = field
@@ -103,9 +113,10 @@ export const noOutsideWrite = defineRule({
   options: {},
   create: ({ project, report }) => ({
     file(file) {
-      for (const { target } of writesIn(file)) {
+      for (const { target, kind } of writesIn(file)) {
         if (
           isOnThis(target) ||
+          (kind === "collection" && project.isOwnObject(target)) ||
           target.expression.kind === ts.SyntaxKind.SuperKeyword
         )
           continue;

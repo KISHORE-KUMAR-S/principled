@@ -66,6 +66,7 @@ export const noExtendsForReuse = defineRule({
   options: {},
   create: ({ report }) => ({
     class(c) {
+      if (c.isEntity && c.base?.hasDecoratedMembers) return;
       const kind = c.base?.name.match(HELPER)?.[1];
       if (c.base && !kind && usesAsTool(c)) {
         report(

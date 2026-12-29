@@ -33,6 +33,14 @@ function isHandedOut(node: ts.Node): boolean {
 const isChoice = (node: ts.Node) =>
   ts.isConditionalExpression(node.parent) && isHandedOut(node);
 
+/** `app.useGlobalPipes(new X())`: how NestJS is given these at startup. */
+const isNestSetup = ({ parent }: ts.Node) =>
+  ts.isCallExpression(parent) &&
+  ts.isPropertyAccessExpression(parent.expression) &&
+  /^useGlobal(Pipes|Guards|Filters|Interceptors)$/.test(
+    parent.expression.name.text,
+  );
+
 export const noNewService = defineRule({
   id: "dip/no-new-service",
   description: "A class is given its services, it does not create them",
@@ -67,13 +75,14 @@ export const noNewService = defineRule({
     return {
       node(node) {
         if (!ts.isNewExpression(node)) return;
-        if (isChoice(node)) return;
+        if (isChoice(node) || isNestSetup(node)) return;
         const declaration = project.classOf(node.expression);
         if (!declaration) {
           checkUnresolved(node);
           return;
         }
         const target = new ClassModel(declaration, project);
+        if (target.isEntity) return;
         const owner = ts.findAncestor(node, ts.isClassDeclaration);
         // A factory next to the class it makes is the right place for `new`.
         if (
