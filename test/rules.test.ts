@@ -1364,6 +1364,13 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "abstraction/no-db-in-route": {
     bad: [
       [
+        "Prisma edge client",
+        file(
+          "import { PrismaClient } from '@prisma/client/edge'; export async function GET() {}",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
         "Prisma client through import().then()",
         file(
           "export async function GET() { return import('@prisma/client').then((m) => new m.PrismaClient()); }",
@@ -1485,6 +1492,20 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "Prisma error classes",
+        file(
+          "import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library.js'; export async function GET() { PrismaClientKnownRequestError; }",
+          "app/api/users/route.ts",
+        ),
+      ],
+      [
+        "nothing but enums from the edge client",
+        file(
+          "import { Role } from '@prisma/client/edge'; export async function GET() { Role; }",
+          "app/api/users/route.ts",
+        ),
+      ],
       [
         "Prisma enum through import()",
         file(

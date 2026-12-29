@@ -7,7 +7,7 @@ export const DATABASES =
 
 /** Prisma's client package also exports the enums and record types of the schema. */
 export const PRISMA_CLIENT =
-  /^@prisma\/client$|\/generated\/prisma(\/client)?(\.[jt]s)?$/;
+  /^@prisma\/client(\/|$)|\/generated\/prisma(\/client)?(\.[jt]s)?$/;
 
 /** What a package lets code talk to. */
 const KINDS: [string, RegExp][] = [
