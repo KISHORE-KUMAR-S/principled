@@ -22,7 +22,7 @@ To use a version that isn't on npm, make a package file here and add that to you
 cd /path/to/principled && npm install     # also builds dist/
 npm pack --pack-destination /path/to/your-project/tools
 cd /path/to/your-project
-npm install --save-dev ./tools/principled-0.1.0.tgz
+npm install --save-dev ./tools/principled-0.1.1.tgz
 ```
 
 Commit the file in `tools/`, so your team and CI can install it too. For a new version, raise `version` in this project's `package.json` first, because npm remembers the contents of each version.
@@ -414,7 +414,9 @@ GitHub Actions checks every push on Node 24 and Node 20 (`.github/workflows/chec
 
 ### Release
 
-With everything committed on `main`:
+Write the release notes in `.github/release-notes/`, in a file named after the new tag, such as `v0.1.2.md`. Without that file, the GitHub release only links to the changes.
+
+Then, with everything committed on `main`:
 
 ```sh
 npm version patch        # or minor, or major: raises the version, commits and tags it

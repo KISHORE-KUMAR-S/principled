@@ -41,7 +41,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+      - uses: actions/checkout@v6
+      - name: Create the release, with the written notes if there are any
+        run: |
+          notes=".github/release-notes/$GITHUB_REF_NAME.md"
+          args=(--verify-tag --generate-notes)
+          if [ -f "$notes" ]; then args+=(--notes-file "$notes"); fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}"
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
