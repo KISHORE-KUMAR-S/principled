@@ -31,6 +31,7 @@
     "benchmark": "node benchmark/run.ts",
     "benchmark:projects": "node benchmark/projects.ts",
     "prepare": "npm run build",
+    "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -49,7 +50,10 @@
     "typescript": "~6.0.3"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^24.0.0",
-    "prettier": "^3.10.3"
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.79.0"
   }
 }

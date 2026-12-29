@@ -18,9 +18,11 @@ export function loadConfig(cwd: string, file?: string): Config {
   }
   let raw: RawConfig;
   try {
-    raw = JSON.parse(fs.readFileSync(full, "utf8"));
+    raw = JSON.parse(fs.readFileSync(full, "utf8")) as RawConfig;
   } catch (e) {
-    throw new Error(`${full} is not valid JSON: ${(e as Error).message}`);
+    throw new Error(`${full} is not valid JSON: ${(e as Error).message}`, {
+      cause: e,
+    });
   }
   return resolveConfig(raw, cwd);
 }

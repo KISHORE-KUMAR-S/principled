@@ -21,8 +21,9 @@ export function saveBaseline(cwd: string, problems: Problem[]): void {
 export function newProblems(cwd: string, problems: Problem[]): Problem[] {
   const file = path.join(cwd, BASELINE_FILE);
   if (!fs.existsSync(file)) return problems;
-  const left: Record<string, number> = JSON.parse(
-    fs.readFileSync(file, "utf8"),
-  );
+  const left = JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+    string,
+    number
+  >;
   return problems.filter((p) => !(left[keyOf(p)] > 0 && left[keyOf(p)]--));
 }

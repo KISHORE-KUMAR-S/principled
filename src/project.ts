@@ -259,9 +259,10 @@ function readCompilerOptions(cwd: string): ts.CompilerOptions {
     incremental: false,
     composite: false,
   };
+  const exists = (f: string) => ts.sys.fileExists(f);
   const file =
-    ts.findConfigFile(cwd, ts.sys.fileExists) ??
-    ts.findConfigFile(cwd, ts.sys.fileExists, "jsconfig.json");
+    ts.findConfigFile(cwd, exists) ??
+    ts.findConfigFile(cwd, exists, "jsconfig.json");
   if (!file) {
     return {
       target: ts.ScriptTarget.ES2022,
@@ -273,8 +274,7 @@ function readCompilerOptions(cwd: string): ts.CompilerOptions {
   // Vite keeps the real options in tsconfig.app.json, behind a tsconfig.json that only has references.
   const app = path.join(path.dirname(file), "tsconfig.app.json");
   const { references, compilerOptions } = readJson(file);
-  const source =
-    references && !compilerOptions && ts.sys.fileExists(app) ? app : file;
+  const source = references && !compilerOptions && exists(app) ? app : file;
   const { options } = ts.parseJsonConfigFileContent(
     readJson(source),
     ts.sys,
@@ -286,7 +286,12 @@ function readCompilerOptions(cwd: string): ts.CompilerOptions {
 }
 
 function readJson(file: string) {
-  const { config, error } = ts.readConfigFile(file, ts.sys.readFile);
+  const { config, error } = ts.readConfigFile(file, (f) =>
+    ts.sys.readFile(f),
+  ) as {
+    config: { references?: unknown; compilerOptions?: unknown };
+    error?: ts.Diagnostic;
+  };
   if (error)
     throw new Error(
       `Cannot read ${file}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`,

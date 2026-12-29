@@ -60,6 +60,16 @@ export interface Answer {
 
 export type Ask = (question: Question) => Promise<Answer>;
 
+/** What `claude --output-format json` prints. */
+interface Reply {
+  is_error?: boolean;
+  structured_output?: unknown;
+  result?: string;
+  subtype?: string;
+  duration_ms: number;
+  total_cost_usd: number;
+}
+
 /** Asks Claude through the Claude Code CLI, with no tools, settings or project context. Uses your own sign-in. */
 export const askClaude =
   ({ model, effort }: { model: string; effort: string }): Ask =>
@@ -82,7 +92,7 @@ export const askClaude =
       "--json-schema",
       JSON.stringify(schema),
     ];
-    const reply = JSON.parse(await exec("claude", args, prompt));
+    const reply = JSON.parse(await exec("claude", args, prompt)) as Reply;
     if (reply.is_error || !reply.structured_output)
       throw new Error(
         `No usable answer from Claude: ${reply.result ?? reply.subtype}`,

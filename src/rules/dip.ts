@@ -297,8 +297,7 @@ export const noVendorContract = defineRule({
         ts.isClassDeclaration(node) &&
         node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword);
       if (!ts.isInterfaceDeclaration(node) && !isAbstract) return;
-      const { name, members } = node as
-        ts.InterfaceDeclaration | ts.ClassDeclaration;
+      const { name, members } = node;
       const vendor = new Set<string>();
       for (const m of members) {
         if (

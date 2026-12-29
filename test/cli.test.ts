@@ -4,12 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Ask } from "../src/claude.ts";
 import { run } from "../src/cli.ts";
+import type { Problem } from "../src/types.ts";
 import { project } from "./helpers.ts";
 
 const asked: string[] = [];
-const fakeAsk: Ask = async ({ prompt }) => {
+const fakeAsk: Ask = ({ prompt }) => {
   asked.push(prompt);
-  return {
+  return Promise.resolve({
     output: {
       violations: [
         {
@@ -23,7 +24,7 @@ const fakeAsk: Ask = async ({ prompt }) => {
     },
     ms: 1,
     usd: 0.01,
-  };
+  });
 };
 const BAD = "export class CartStore { items = []; }\n";
 const cli = async (cwd: string, ...args: string[]) => {
@@ -153,7 +154,9 @@ test("ai output explains each rule once and gives one full line per problem", as
 
 test("json output", async (t) => {
   const cwd = project(t, { "src/a.ts": BAD });
-  const [problem] = JSON.parse((await cli(cwd, "--format", "json")).output);
+  const [problem] = JSON.parse(
+    (await cli(cwd, "--format", "json")).output,
+  ) as Problem[];
   assert.deepEqual(
     [problem.file, problem.line, problem.rule],
     ["src/a.ts", 1, "encapsulation/no-exposed-state"],

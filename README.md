@@ -280,6 +280,7 @@ Written in TypeScript. The tests and benchmark run the source directly, which ne
 | `npm test`             | Runs the tests                                                                              |
 | `npm run typecheck`    | Checks the types                                                                            |
 | `npm run test:built`   | Compiles first, then runs the same tests. For Node 20                                       |
+| `npm run lint`         | Checks this project's own code with ESLint                                                  |
 | `npm run format:check` | Checks the formatting                                                                       |
 | `npm run build`        | Compiles `src/` to `dist/`. Needed after every change, because `principled` runs from there |
 

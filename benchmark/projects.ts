@@ -35,7 +35,9 @@ const { values: o } = parseArgs({
 });
 
 const readJson = <T>(url: URL): T | undefined =>
-  fs.existsSync(url) ? JSON.parse(fs.readFileSync(url, "utf8")) : undefined;
+  fs.existsSync(url)
+    ? (JSON.parse(fs.readFileSync(url, "utf8")) as T)
+    : undefined;
 const projects = readJson<Record<string, string>>(PROJECTS);
 if (!projects)
   throw new Error(

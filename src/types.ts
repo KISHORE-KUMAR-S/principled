@@ -19,7 +19,7 @@ export interface Problem {
 export interface RuleContext<Options> {
   options: Options;
   project: Project;
-  report(node: ts.Node, symbol: string, message: string): void;
+  report: (node: ts.Node, symbol: string, message: string) => void;
 }
 
 /** What a rule wants to look at. The engine calls each one for every match. */
