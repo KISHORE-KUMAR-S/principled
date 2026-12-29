@@ -32,7 +32,8 @@ jobs:
             exit 1
           fi
       - run: npm ci --ignore-scripts
-      - run: npm publish # builds dist/ first
+      - run: npm run build # npm looks for the command in dist/ before it packs
+      - run: npm publish
 
   github-release:
     needs: publish
