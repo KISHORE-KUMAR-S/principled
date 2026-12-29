@@ -247,7 +247,7 @@ export function some(node: ts.Node, test: (node: ts.Node) => boolean): boolean {
   return found;
 }
 
-/** What a class extends. Missing after a syntax error such as `class A extends {}`. */
+/** What a class extends. Missing in broken code such as `class A extends {}`. */
 export const parentOf = (
   node: ts.ClassDeclaration,
 ): ts.Expression | undefined =>

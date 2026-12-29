@@ -91,10 +91,11 @@ function runRules(config: Config, project: Project): Result {
   for (const check of checks) check.finish?.();
 
   problems.sort(byPlace);
-  const isMissing = (file: string) =>
-    !project.files.some((f) => project.relative(f.fileName) === file);
-  const missing = project.unchecked.filter((u) => isMissing(u.file)).length;
-  return { problems, fileCount: project.files.length + missing, project };
+  const files = new Set([
+    ...project.files.map((f) => project.relative(f.fileName)),
+    ...project.unchecked.map((u) => u.file),
+  ]);
+  return { problems, fileCount: files.size, project };
 }
 
 export const byPlace = (a: Problem, b: Problem) =>

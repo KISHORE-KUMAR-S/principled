@@ -269,12 +269,11 @@ test("a file that can't be parsed fails, unless it is ignored", async (t) => {
 test("a class with a missing parent doesn't stop the check", async (t) => {
   const cwd = project(t, {
     "src/a.js": "class A extends {}\nclass B extends A {}\n",
-    "src/b.ts": BAD,
+    "src/b.tsx": FETCHES,
   });
   const { code, output } = await cli(cwd);
   assert.equal(code, 1);
-  assert.match(output, /src\/a\.js[\s\S]*not-checked/);
-  assert.match(output, /src\/b\.ts/);
+  assert.match(output, /src\/b\.tsx[\s\S]*no-http-in-component/);
 });
 
 test("type annotations in a .js file are no syntax error", async (t) => {
