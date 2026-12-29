@@ -198,12 +198,16 @@ function onlyKeepsState(target: ClassModel, project: Project): boolean {
   const { members, heritageClauses } = target.node;
   if (heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword))
     return false;
-  if (!members.some((m) => ts.isPropertyDeclaration(m) && !isMethodMember(m)))
-    return false;
+  if (!members.some(ts.isPropertyDeclaration)) return false;
   const isGivenService = members
     .filter(ts.isConstructorDeclaration)
     .flatMap((m) => [...m.parameters])
-    .some((p) => project.hasBehaviour(p.type));
+    .some(
+      (p) =>
+        project.hasBehaviour(p.type) &&
+        // Options can hold a function without being a service.
+        !/(Options|Config|Settings|Props)\b/.test(p.type?.getText() ?? ""),
+    );
   return !isGivenService && !members.some((m) => reachesOut(m, project));
 }
 

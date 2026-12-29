@@ -1128,9 +1128,9 @@ ${"<path/>\n".repeat(120)}</svg>;
         "a manager that only keeps state",
         {
           "src/m.ts":
-            "import { Subject } from 'rxjs'; export interface Options { many: boolean } export class SelectionManager { changes = new Subject(); #items: string[] = []; constructor(private o: Options) {} add(i: string) { if (this.o.many) this.#items.push(i); } }",
+            "import { Subject } from 'rxjs'; export interface Options { many: boolean; same: (a: string) => boolean } export class SelectionManager { changes = new Subject(); #items: string[] = []; constructor(private o: Options) {} add(i: string) { if (this.o.many) this.#items.push(i); } }",
           "src/a.ts":
-            "import { SelectionManager } from './m'; class A { selection = new SelectionManager({ many: true }); }",
+            "import { SelectionManager } from './m'; class A { selection = new SelectionManager({ many: true, same: () => true }); }",
         },
       ],
       [
