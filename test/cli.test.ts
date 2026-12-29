@@ -97,6 +97,7 @@ test("mistakes exit with 2 and say why", async (t) => {
     ["--config", "none.json"],
     ["--format", "xml"],
     ["--max-warnings", "x"],
+    ["--max-warnings", ""],
     ["missing"],
     ["empty"],
     ["--what"],
@@ -104,6 +105,77 @@ test("mistakes exit with 2 and say why", async (t) => {
     ["--only", "oop", "--save-baseline"],
   ]) {
     assert.equal((await cli(cwd, ...args)).code, 2, args.join(" "));
+  }
+});
+
+test("a config value of the wrong form is refused, so that no rule is off by accident", async (t) => {
+  const rule = (id: string, setting: unknown) => ({ rules: { [id]: setting } });
+  const http = "abstraction/no-http-in-component";
+  for (const [config, message] of [
+    [null, /must be an object/],
+    [[], /must be an object/],
+    [{ paths: "src" }, /"paths" must be a list/],
+    [{ paths: [1] }, /"paths" must be a list/],
+    [{ ignore: "src" }, /"ignore" must be a list/],
+    [{ ignore: ["src/**/*.gen.ts"] }, /not patterns/],
+    [{ rules: null }, /"rules" must be an object/],
+    [{ rules: [] }, /"rules" must be an object/],
+    [rule(http, null), /severity must be one of/],
+    [rule(http, ["error", 5]), /use a severity, or/],
+    [rule(http, ["error", null]), /use a severity, or/],
+    [rule(http, ["error", {}, 1]), /use a severity, or/],
+    [rule(http, ["error", { client: ["ky"] }]), /unknown option "client"/],
+    [rule(http, ["error", { clients: "fetch" }]), /"clients" must look like/],
+    [rule(http, ["error", { clients: [1] }]), /"clients" must look like/],
+    [rule("srp/function-size", ["warn", { maxLines: "5" }]), /must look like/],
+    [rule("srp/function-size", ["warn", { maxLines: -1 }]), /must look like/],
+    [rule("dip/no-new-service", ["warn", { allowIn: "" }]), /must look like/],
+    [rule("dip/no-new-service", ["warn", { allowIn: "(" }]), /Invalid regular/],
+    [rule("dip/isolated-folders", ["warn", { folders: "src" }]), /look like/],
+    [
+      rule("dip/import-boundaries", ["error", { forbid: [{ form: "a" }] }]),
+      /"forbid" must look like \[\{"from":/,
+    ],
+  ] as const) {
+    const cwd = project(t, {
+      "src/a.ts": BAD,
+      "principled.config.json": JSON.stringify(config),
+    });
+    const { code, output } = await cli(cwd);
+    assert.equal(code, 2, JSON.stringify(config));
+    assert.match(output, message);
+  }
+});
+
+test("options of the right form are accepted", async (t) => {
+  const cwd = project(t, {
+    "src/a.ts": BAD,
+    "principled.config.json": JSON.stringify({
+      paths: ["src"],
+      ignore: [],
+      rules: {
+        "srp/cohesion": "off",
+        "srp/function-size": ["warn", { maxLines: 0 }],
+        "isp/no-wide-dependency": ["warn", { minShare: 0.5 }],
+        "abstraction/no-http-in-component": ["error", { clients: [] }],
+        "dip/import-boundaries": ["error", { forbid: [] }],
+      },
+    }),
+  });
+  assert.equal((await cli(cwd)).code, 0);
+});
+
+test("a file that is no baseline is refused, and can be written again", async (t) => {
+  for (const text of ["null", "[]", '{"a":"x"}', "x"]) {
+    const cwd = project(t, {
+      "src/a.ts": BAD,
+      "principled.baseline.json": text,
+    });
+    const { code, output } = await cli(cwd);
+    assert.equal(code, 2, text);
+    assert.match(output, /is not a baseline/);
+    assert.equal((await cli(cwd, "--save-baseline")).code, 0);
+    assert.equal((await cli(cwd)).code, 0);
   }
 });
 

@@ -1003,6 +1003,14 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
         { forbid: [{ from: "src/shared", to: "src/screens" }] },
       ],
       [
+        "forbidden layer, with folders written as ./src/…/",
+        {
+          "src/shared/a.ts": "import { b } from '../screens/b';",
+          "src/screens/b.ts": "export const b = 1;",
+        },
+        { forbid: [{ from: "./src/shared/", to: "./src/screens" }] },
+      ],
+      [
         "require()",
         {
           "src/shared/a.js": "const b = require('../screens/b');",

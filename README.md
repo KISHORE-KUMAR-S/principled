@@ -38,7 +38,7 @@ To use a version that isn't on npm, make a package file here and add that to you
 cd /path/to/principled && npm install     # also builds dist/
 npm pack --pack-destination /path/to/your-project/tools
 cd /path/to/your-project
-npm install --save-dev ./tools/principled-0.1.1.tgz
+npm install --save-dev ./tools/principled-0.1.2.tgz
 ```
 
 Commit the file in `tools/`, so your team and CI can install it too. For a new version, raise `version` in this project's `package.json` first, because npm remembers the contents of each version.
@@ -193,6 +193,8 @@ Each rule starts with the short name of the principle it belongs to, for example
 
 `forbid` stops one folder importing from another. `folders` stops the folders inside each one importing from each other.
 
+`paths` and `ignore` take files and folders, not patterns such as `src/**`. A value of the wrong form stops the run with exit code 2, so that no rule is off by accident.
+
 To accept one case in the code, say why:
 
 ```ts
@@ -301,8 +303,8 @@ These are the 100 most-starred TypeScript and JavaScript projects on GitHub, lea
 | Did not finish           | 5, all out of memory                                    |
 
 - Of the 9,156 files that couldn't be parsed, 5,166 are in Node.js and 3,548 in webpack. Nearly all of those are test files for V8 and for webpack's parser, which use special or deliberately broken syntax. Another 323 are in React, which is written in Flow; principled reads TypeScript and JavaScript only.
-- All 227 errors from `lsp/no-refused-override` were reviewed one by one afterwards, by Claude. About a third were false alarms, mostly stand-ins for tests and methods where `null` is a normal answer. From the version after 0.1.1, the rule skips those, which leaves 154. The table below still shows the original numbers.
-- All 158 errors from `abstraction/no-http-in-component` were reviewed the same way. 6 were false alarms: `fetch(dataUrl)` and similar calls, which convert data that is already in memory. From the version after 0.1.1, the rule skips 5 of them, which leaves 153.
+- All 227 errors from `lsp/no-refused-override` were reviewed one by one afterwards, by Claude. About a third were false alarms, mostly stand-ins for tests and methods where `null` is a normal answer. From 0.1.2, the rule skips those, which leaves 154. The table below still shows the original numbers.
+- All 158 errors from `abstraction/no-http-in-component` were reviewed the same way. 6 were false alarms: `fetch(dataUrl)` and similar calls, which convert data that is already in memory. From 0.1.2, the rule skips 5 of them, which leaves 153.
 - The other errors are 227 of `lsp/no-refused-override`, 158 of `abstraction/no-http-in-component` and 7 of `abstraction/no-db-in-route`.
 - Very large projects can run out of memory. Checking one app or package at a time needs less.
 - The projects' own dependencies weren't installed. With them, results can differ a little.
@@ -434,13 +436,22 @@ GitHub Actions checks every push on Node 24 and Node 20 (`.github/workflows/chec
 
 ### Release
 
-Write the release notes in `.github/release-notes/`, in a file named after the new tag, such as `v0.1.2.md`. Without that file, the GitHub release only links to the changes.
-
-Then, with everything committed on `main`:
+Each version has its own branch, such as `release/0.1.3`:
 
 ```sh
-npm version patch        # or minor, or major: raises the version, commits and tags it
-git push --follow-tags
+git switch -c release/0.1.3 main
+npm version 0.1.3 --no-git-tag-version   # raises the version, without a tag
+```
+
+Write the release notes in `.github/release-notes/v0.1.3.md`. Without that file, the GitHub release only links to the changes. Commit and push the branch, which runs the checks.
+
+When the version is ready, merge the branch and tag `main`:
+
+```sh
+git switch main
+git merge --no-ff release/0.1.3
+git tag -a v0.1.3 -m "principled 0.1.3"
+git push --atomic origin main v0.1.3
 ```
 
 The tag starts `.github/workflows/release.yml`. It runs all the checks, publishes to npm and writes a GitHub release. If a check fails, nothing is published.
