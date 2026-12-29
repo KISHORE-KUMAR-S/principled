@@ -143,6 +143,10 @@ const needsItsOwner = (node: ts.NewExpression, project: Project) =>
       partsOf(a).some((p) => isKnownLate(p, project)),
   );
 
+/** `SlackInstallError` is named after a technology, but it only says what went wrong. */
+const isError = (node: ts.NewExpression) =>
+  /(Error|Exception)$/.test(node.expression.getText());
+
 /** The call that a new object, or a member of it, is passed to: `app.use("/x", new X().router)`. */
 function receivingMethod(node: ts.NewExpression): string | undefined {
   let value: ts.Node = node;
@@ -260,7 +264,7 @@ export const noNewService = defineRule({
         if (!ts.isNewExpression(node)) return;
         if (isChoice(node) || isNestSetup(node)) return;
         if (isRegistered(node) || isDefault(node, project)) return;
-        if (isFactoryMethod(node) || ts.isThrowStatement(node.parent)) return;
+        if (isFactoryMethod(node) || isError(node)) return;
         if (isMounted(node) || isQueued(node) || isNamedLogger(node)) return;
         if (isPluggedIn(node, project)) return;
         if (needsItsOwner(node, project)) return;

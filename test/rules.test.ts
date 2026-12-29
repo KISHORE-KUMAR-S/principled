@@ -1092,7 +1092,7 @@ ${"<path/>\n".repeat(120)}</svg>;
         {
           "src/e.ts": "export class SlackInstallError extends Error {}",
           "src/a.ts":
-            "import { SlackInstallError } from './e'; class A { go() { throw new SlackInstallError('x'); } }",
+            "import { SlackInstallError } from './e'; class A { go() { throw new SlackInstallError('x'); } wrap() { const e = new SlackInstallError('y'); return [e]; } }",
         },
       ],
       [
