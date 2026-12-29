@@ -17,7 +17,8 @@ export function checkMemory(share: number, characters: number): void {
   const { used_heap_size: used, heap_size_limit } = v8.getHeapStatistics();
   const limit = heap_size_limit - SHORT_LIVED;
   if (used < limit * share) return;
-  const needed = Math.max(characters * BYTES_PER_CHARACTER, limit * 1.5);
+  // At least double, because what the code imports from other folders isn't counted.
+  const needed = Math.max(characters * BYTES_PER_CHARACTER, limit * 2);
   const size = Math.ceil(needed / MB / 1024) * 1024;
   throw new Error(
     `This project needs more memory than the ${Math.round(limit / MB)} MB Node.js may use. Check one folder at a time, such as "principled packages/app", or raise the limit with NODE_OPTIONS=--max-old-space-size=${size}`,
