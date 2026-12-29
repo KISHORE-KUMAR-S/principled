@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { type NamedFunction, namedFunctions, some, walk } from "../ast.ts";
 import type { ClassModel } from "../class-model.ts";
+import type { Project } from "../project.ts";
 import { DATABASES, PRISMA_CLIENT, isVendor } from "../packages.ts";
 import { isRoute } from "../routes.ts";
 import { defineRule } from "../types.ts";
@@ -9,6 +10,36 @@ const GLOBALS = ["window", "globalThis", "self"];
 
 /** Calls on an HTTP client that send nothing. */
 const SENDS_NOTHING = /^(isAxiosError|isCancel)$/;
+
+/** Names of data that is already in memory, such as `dataUrl` or `webpBase64`. Not `userDataUrl`, which can be an address. */
+const IN_MEMORY_NAME = /^(data_?ur[li]|blob)$|base64$/i;
+const MAKES_IN_MEMORY = /(^|\.)(toDataURL|createObjectURL)$/;
+
+/** `fetch(dataUrl)` only converts data that the page already has. */
+function isInMemory(url: ts.Expression | undefined, project: Project): boolean {
+  if (!url) return false;
+  if (ts.isNonNullExpression(url) || ts.isParenthesizedExpression(url))
+    return isInMemory(url.expression, project);
+  if (ts.isStringLiteralLike(url) || ts.isTemplateExpression(url))
+    return /^[`'"](data|blob):/.test(url.getText());
+  if (ts.isCallExpression(url))
+    return MAKES_IN_MEMORY.test(url.expression.getText());
+  if (ts.isPropertyAccessExpression(url))
+    return IN_MEMORY_NAME.test(url.name.text);
+  if (!ts.isIdentifier(url)) return false;
+  return (
+    IN_MEMORY_NAME.test(url.text) ||
+    project
+      .declarationsOf(url)
+      .some(
+        (d) =>
+          ts.isVariableDeclaration(d) &&
+          d.initializer !== undefined &&
+          ts.isCallExpression(d.initializer) &&
+          MAKES_IN_MEMORY.test(d.initializer.expression.getText()),
+      )
+  );
+}
 
 const isReactClass = (c: ClassModel) =>
   c.node.heritageClauses?.some((h) =>
@@ -34,7 +65,8 @@ export const noHttpInComponent = defineRule({
           !isOwn(n.expression)
           ? "XMLHttpRequest"
           : undefined;
-      if (!ts.isCallExpression(n)) return undefined;
+      if (!ts.isCallExpression(n) || isInMemory(n.arguments[0], project))
+        return undefined;
       const member = ts.isPropertyAccessExpression(n.expression)
         ? n.expression.name.text
         : undefined;

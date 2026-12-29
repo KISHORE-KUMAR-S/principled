@@ -1373,6 +1373,20 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "abstraction/no-http-in-component": {
     bad: [
       [
+        "an address whose name ends in dataUrl",
+        file(
+          "export function Card(props: any) { const go = () => { const userDataUrl = '/api/users'; fetch(userDataUrl); }; return <p onClick={go}/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "an address from a function called dataUrl",
+        file(
+          "export function Card(props: any) { const go = () => { fetch(props.dataUrl('users.json')); }; return <p onClick={go}/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
         "window.fetch",
         file(
           "export function Card() { window.fetch('/x'); return <p/>; }",
@@ -1427,6 +1441,34 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "converts a data URL it was given",
+        file(
+          "export function Card(props: any) { const go = () => { fetch(props.photo.dataUrl!).then((r) => r.blob()); }; return <p onClick={go}/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "converts an image from a canvas",
+        file(
+          "export function Card(props: any) { const go = () => { const image = props.canvas.toDataURL(); fetch(image).then((r) => r.blob()); }; return <p onClick={go}/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "converts Base64 data",
+        file(
+          "export function Card(props: any) { const go = () => { const webpBase64 = props.encode(); fetch(webpBase64).then((r) => r.blob()); }; return <p onClick={go}/>; }",
+          "src/a.tsx",
+        ),
+      ],
+      [
+        "reads a data URL written in the code",
+        file(
+          "export function Card(props: any) { const go = () => { fetch('data:text/plain,hi').then((r) => r.text()); }; return <p onClick={go}/>; }",
+          "src/a.tsx",
+        ),
+      ],
       [
         "checks an axios error",
         file(
