@@ -22,6 +22,32 @@ export function lineCount(node: ts.Node) {
   return line(node.end) - line(node.getStart(file)) + 1;
 }
 
+const isTable = (node: ts.Node) =>
+  ts.isObjectLiteralExpression(node) ||
+  ts.isArrayLiteralExpression(node) ||
+  (ts.isJsxElement(node) && node.openingElement.tagName.getText() === "svg");
+
+/** The lines, without the longest table, menu or drawing written out inside. Splitting one makes nothing clearer. Functions longer than `max` in it do count. */
+export function lineCountWithoutTable(node: ts.Node, max: number): number {
+  let longest = 0;
+  const visit = (n: ts.Node) => {
+    if (!isTable(n)) {
+      ts.forEachChild(n, visit);
+      return;
+    }
+    let lines = lineCount(n);
+    const subtractLongFunctions = (inner: ts.Node) => {
+      const isFunction = ts.isFunctionLike(inner) && lineCount(inner) > max;
+      if (isFunction) lines -= lineCount(inner);
+      else ts.forEachChild(inner, subtractLongFunctions);
+    };
+    subtractLongFunctions(n);
+    longest = Math.max(longest, lines);
+  };
+  visit(node);
+  return lineCount(node) - longest;
+}
+
 export function hasModifier(node: ts.Node, kind: ts.SyntaxKind) {
   return (
     ts.canHaveModifiers(node) &&

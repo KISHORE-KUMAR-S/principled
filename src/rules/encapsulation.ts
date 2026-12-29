@@ -1,18 +1,73 @@
 import ts from "typescript";
-import { hasModifier, isOnThis, throwsIn, walk, writesIn } from "../ast.ts";
+import {
+  type Write,
+  hasModifier,
+  isOnThis,
+  throwsIn,
+  walk,
+  writesIn,
+} from "../ast.ts";
 import { ClassModel } from "../class-model.ts";
+import type { Project } from "../project.ts";
 import { defineRule } from "../types.ts";
 
 const WRITABLE = /^(new\s+(Behavior|Replay|Async)?Subject\b|signal\s*[<(])/;
+
+/** The names in the conditions that lead to a `throw`, `this` included. */
+function guardNames(check: ts.ThrowStatement, method: ts.Node): Set<string> {
+  const names = new Set<string>();
+  for (let n: ts.Node = check; n !== method; n = n.parent)
+    if (ts.isIfStatement(n.parent) && n !== n.parent.expression)
+      walk(n.parent.expression, (inner) => {
+        if (ts.isIdentifier(inner)) names.add(inner.text);
+        if (inner.kind === ts.SyntaxKind.ThisKeyword) names.add("this");
+      });
+  return names;
+}
+
+/** What is stored: `n` in `this.x = n`, `this.x += n` and `this.x.push(n)`. */
+function writtenNames({ target }: Write): string[] {
+  const { parent } = target;
+  const written: readonly ts.Node[] = ts.isBinaryExpression(parent)
+    ? [parent.right]
+    : ts.isPropertyAccessExpression(parent) &&
+        ts.isCallExpression(parent.parent)
+      ? parent.parent.arguments
+      : [];
+  const names: string[] = [];
+  for (const node of written)
+    walk(node, (n) => {
+      if (ts.isIdentifier(n)) names.push(n.text);
+    });
+  return names;
+}
+
+/** A function kept in a field is something the class calls, not state. */
+const isFunctionField = (field: ts.Node, project: Project) =>
+  project.typeOf(field).getNonNullableType().getCallSignatures().length > 0;
+
+/** `computedFn(() => …)` or `debounce(() => …)`. */
+const wrapsFunction = (value: ts.Expression | undefined) =>
+  value !== undefined &&
+  ts.isCallExpression(value) &&
+  value.arguments[0] !== undefined &&
+  (ts.isArrowFunction(value.arguments[0]) ||
+    ts.isFunctionExpression(value.arguments[0]));
+
+/** Svelte's `$derived` is calculated, never set. */
+const DERIVED = /^\$derived\b/;
 
 export const noExposedState = defineRule({
   id: "encapsulation/no-exposed-state",
   description: "Other classes can't change a service's state directly",
   severity: "warn",
   options: {},
-  create: ({ report }) => ({
+  create: ({ project, report }) => ({
     class(c) {
       if (!c.isService) return; // component fields have to be public for the template
+      const written = new Set(
+        writesIn(c.node).map(({ target }) => target.name.text),
+      );
       for (const m of c.node.members) {
         if (
           !ts.isPropertyDeclaration(m) ||
@@ -31,7 +86,19 @@ export const noExposedState = defineRule({
           hasModifier(m, ts.SyntaxKind.ProtectedKeyword)
         )
           continue;
-        const name = `${c.name}.${m.name.getText()}`;
+        if (
+          isFunctionField(m, project) ||
+          wrapsFunction(m.initializer) ||
+          DERIVED.test(m.initializer?.getText() ?? "")
+        )
+          continue;
+        const own = m.name.getText();
+        // The class it extends decided that this field is open.
+        if (c.ancestors.some((a) => a.openField(own))) continue;
+        // Never written, so it is a constant: `static id = "line"`.
+        if (hasModifier(m, ts.SyntaxKind.StaticKeyword) && !written.has(own))
+          continue;
+        const name = `${c.name}.${own}`;
         if (m.initializer && WRITABLE.test(m.initializer.getText()))
           report(
             m.name,
@@ -60,10 +127,18 @@ export const noBypassedCheck = defineRule({
       if (c.isView) return;
       const reported = new Set<string>();
       for (const m of c.methods) {
-        const [check] = throwsIn(m.body);
-        if (!check) continue;
-        for (const { target, kind } of writesIn(m.body)) {
-          if (target.getStart() < check.getStart()) continue;
+        const checks = throwsIn(m.body);
+        if (!checks.length) continue;
+        for (const write of writesIn(m.body)) {
+          const { target, kind } = write;
+          const isChecked = checks.some((check) => {
+            if (check.getStart() > target.getStart()) return false;
+            const names = guardNames(check, m.body);
+            return (
+              names.has("this") || writtenNames(write).some((n) => names.has(n))
+            );
+          });
+          if (!isChecked) continue;
           if (kind === "collection" && project.isOwnObject(target)) continue;
           const name = target.name.text;
           const field = c.openField(name);
@@ -96,6 +171,13 @@ function isPlainJsField(c: ClassModel, name: ts.MemberName) {
   );
 }
 
+/** Lit and Stencil. */
+const isElementProperty = (field: ts.Node) =>
+  ts.canHaveDecorators(field) &&
+  (ts.getDecorators(field) ?? []).some((d) =>
+    /^@(property|Prop)\b/.test(d.getText()),
+  );
+
 export const noOutsideWrite = defineRule({
   id: "encapsulation/no-outside-write",
   description: "Code outside a class does not change that class's fields",
@@ -127,6 +209,9 @@ export const noOutsideWrite = defineRule({
         );
         const field = c.openField(target.name.text);
         if (c.isView || !hasBehaviour || !field || c.isMapped(field)) continue;
+        // `socket.onClose = …` hands over a callback, and a web component's properties are its inputs.
+        if (kind === "replace" && isFunctionField(field, project)) continue;
+        if (isElementProperty(field)) continue;
         report(
           target,
           `${c.name}.${target.name.text}`,

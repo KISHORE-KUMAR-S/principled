@@ -13,10 +13,29 @@ const SKIPPED_DIRS = new Set([
   "__tests__",
   "__mocks__",
 ]);
-const SOURCE = /(?<!\.d|\.spec|\.test|\.min|\.config)\.[cm]?[jt]sx?$/;
+const SOURCE = /(?<!\.d|\.spec|\.test|\.stories|\.min|\.config)\.[cm]?[jt]sx?$/;
 
 // A library's file copied into the project follows that library's design.
 const COPIED = /@license[\s\S]*Copyright (Google|Meta|Facebook|Microsoft)/;
+
+const BUNDLED =
+  /^\s*(var __(commonJS|esm|export|toESM|defProp)\w* = |function __webpack_require__\()/m;
+
+/** Written by a tool: bundled, minified, or marked as generated at the top. */
+function isGenerated({ text, fileName }: ts.SourceFile): boolean {
+  if (/\/cjs\/[^/]+\.(production|development)\.js$/.test(fileName)) return true;
+  const start = ts.getShebang(text)?.length ?? 0;
+  const header = (ts.getLeadingCommentRanges(text, start) ?? [])
+    .map((c) => text.slice(c.pos, c.end))
+    .join("\n");
+  if (/@generated\b|\bDO NOT (EDIT|MODIFY)\b/.test(header)) return true;
+  if (BUNDLED.test(text)) return true;
+  // Lines that hold many statements. One long string or picture doesn't count.
+  const minified = text
+    .split("\n")
+    .filter((l) => l.length > 1000 && (l.match(/[;{}]/g)?.length ?? 0) > 40);
+  return minified.join("").length > text.length / 2;
+}
 
 /** Far more than people write by hand, and well below what overflows the stack. */
 const MAX_DEPTH = 250;
@@ -98,7 +117,10 @@ export class Project {
     this.files = program
       .getSourceFiles()
       .filter(
-        (f) => this.#own.has(f.fileName) && !COPIED.test(f.text.slice(0, 600)),
+        (f) =>
+          this.#own.has(f.fileName) &&
+          !COPIED.test(f.text.slice(0, 600)) &&
+          !isGenerated(f),
       );
     this.unchecked = [
       ...[...this.#own]
