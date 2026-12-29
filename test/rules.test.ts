@@ -976,6 +976,18 @@ ${"<path/>\n".repeat(120)}</svg>;
   "dip/no-new-service": {
     bad: [
       [
+        "a create method that keeps it for itself",
+        file(
+          "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { createOrder() { const api = new ApiClient('x'); api.load(); } }",
+        ),
+      ],
+      [
+        "options without a call back",
+        file(
+          "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { api = new ApiClient({ onError: () => console.log('x') }); }",
+        ),
+      ],
+      [
         "a default from its own field",
         file(
           "class ApiClient { load() {} } class A { #api?: ApiClient; get() { this.#api = this.#api ?? new ApiClient(); } }",
@@ -1020,6 +1032,29 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "a method that selects one",
+        {
+          "src/api.ts": "export class MailClient { load() {} }",
+          "src/a.ts":
+            "import { MailClient } from './api'; class A { selectClient() { return new MailClient(); } }",
+        },
+      ],
+      [
+        "a factory method",
+        {
+          "src/api.ts":
+            "export class ApiClient { constructor(url: string) {} load() {} }",
+          "src/a.ts":
+            "import { ApiClient } from './api'; class A { #url = 'x'; createClient() { return new ApiClient(this.#url); } }",
+        },
+      ],
+      [
+        "a part that calls back into its owner",
+        file(
+          "class ApiClient { constructor(...a: unknown[]) {} load() {} } class A { api = new ApiClient({ onError: () => this.stop() }); stop() {} }",
+        ),
+      ],
       [
         "a default chosen with ? :",
         file(
@@ -1237,6 +1272,18 @@ ${"<path/>\n".repeat(120)}</svg>;
   "ocp/no-type-chain": {
     bad: [
       [
+        "creates something and does more",
+        file(
+          "function f(kind) { switch (kind) { case 'a': log(); return createA(); case 'b': log(); return createB(); case 'c': log(); return createC(); } }",
+        ),
+      ],
+      [
+        "three kinds and another branch that works",
+        file(
+          "function f(size) { if (size === 'small') { a(); } else if (size === 'medium') { b(); } else if (size === 'large') { c(); } else { d(); } }",
+        ),
+      ],
+      [
         "methods of its own next to HTTP's",
         file(
           "function f(method, body) { switch (method) { case 'GET': go(body); break; case 'POST': go(body); break; case 'SYNC': go(body); break; } }",
@@ -1262,6 +1309,24 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "one kind, with different conditions",
+        file(
+          "function f(type, n) { if (type === 'a' && n > 1) { x(); } else if (type === 'a' && n > 2) { y(); } else if (type === 'a' && n > 3) { z(); } else if (type === 'a') { w(); } }",
+        ),
+      ],
+      [
+        "a factory that loads each module",
+        file(
+          "async function f(kind) { switch (kind) { case 'a': { const { createA } = await import('./a'); return createA(); } case 'b': return createB(); case 'c': return createC(); } }",
+        ),
+      ],
+      [
+        "the values of a language",
+        file(
+          "function f(value) { if (value === 'true') { a(); } else if (value === 'false') { b(); } else if (value === 'null') { c(); } else { d(); } }",
+        ),
+      ],
       [
         "JavaScript's own types",
         file(
@@ -1310,6 +1375,30 @@ ${"<path/>\n".repeat(120)}</svg>;
   "encapsulation/no-bypassed-check": {
     bad: [
       [
+        "a full list",
+        file(
+          "class A { items: string[] = []; #names: string[] = []; add(n: string) { if (this.#names.length > 9) throw new Error(); this.items.push(n); } }",
+        ),
+      ],
+      [
+        "an empty name is not allowed",
+        file(
+          "class A { name = 'a'; rename(name: string) { if (!name) throw new Error(); this.name = name; } }",
+        ),
+      ],
+      [
+        "a counter with a limit",
+        file(
+          "class A { used = 0; #limit = 9; step() { if (this.used >= this.#limit) throw new Error(); this.used++; } }",
+        ),
+      ],
+      [
+        "a status that may only change once",
+        file(
+          "class A { status = 'draft'; send() { if (this.status !== 'draft') throw new Error(); this.status = 'sent'; } }",
+        ),
+      ],
+      [
         "the check is about its state",
         file(
           "class A { items: string[] = []; #open = true; add(n: string) { if (!this.#open) throw new Error(); this.items.push(n); } }",
@@ -1348,6 +1437,36 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "a missing setting",
+        file(
+          "class A { db = ''; #config = { secret: '', url: '' }; init() { if (!this.#config.secret) throw new Error(); this.db = this.#config.url; } }",
+        ),
+      ],
+      [
+        "only asks whether it is connected",
+        file(
+          "class Pool { end() {} } class A { pool?: Pool = new Pool(); stop() { if (!this.pool) throw new Error(); this.pool = undefined; } }",
+        ),
+      ],
+      [
+        "only asks whether something was found",
+        file(
+          "class Pool { end() {} } class A { pool?: Pool; use(p: Pool | null) { if (p === null) throw new Error(); this.pool = p; } }",
+        ),
+      ],
+      [
+        "clears a service, not a list",
+        file(
+          "class Cache { clear() {} } class A { cache = new Cache(); #n = 1; go(n: number) { if (n > this.#n) throw new Error(); this.cache.clear(); } }",
+        ),
+      ],
+      [
+        "a flag next to the check",
+        file(
+          "class A { isSaving = false; #actions = ['a']; save(a: string) { if (!this.#actions.includes(a)) throw new Error(); this.isSaving = true; } }",
+        ),
+      ],
       [
         "the check is about something else",
         file(

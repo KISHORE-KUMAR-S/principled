@@ -90,7 +90,11 @@ export const noTypeChain = defineRule({
       const name = value.getText();
       if (/^(req|request|ctx\.req|options|init|config)\.method$/.test(name))
         return;
-      if (names.every((n) => HTTP_METHOD.test(n))) return;
+      if (names.every((n) => FIXED_NAME.test(n))) return;
+      // Several branches for one name, each with another condition, are not several kinds.
+      const kinds = new Set(names).size;
+      const others = isSwitch ? 0 : bodies.length - names.length;
+      if (kinds < Math.min(names.length, options.maxKinds + 1)) return;
       if (new RegExp(options.ignore).test(name)) return;
       // Narrowing a union of object types is how TypeScript models alternatives, for example a reducer's action.
       if (
@@ -102,7 +106,7 @@ export const noTypeChain = defineRule({
       const isKind =
         KIND_NAME.test(name) &&
         bodies.filter(doesWork).length > options.maxKinds;
-      if (isKind || (!isSwitch && bodies.length > options.max)) {
+      if (isKind || (!isSwitch && kinds + others > options.max)) {
         report(
           node,
           `${name} (${bodies.length})`,
@@ -151,8 +155,9 @@ export const noTypeChain = defineRule({
   },
 });
 
-/** HTTP has a fixed set of methods. */
-const HTTP_METHOD = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/;
+/** HTTP has a fixed set of methods, and so have the values of a language. */
+const FIXED_NAME =
+  /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|true|false|null|undefined)$/;
 
 const textOf = (name: ts.Expression) =>
   ts.isStringLiteralLike(name) ? name.text : name.getText();
@@ -164,16 +169,23 @@ const isExhaustive = (otherwise: ts.Node | undefined) =>
     otherwise.getText(),
   );
 
-/** `return new X()` or a throw. */
+/** `return new X()`, `return createX()` or a throw, also after loading the module it needs. */
 function onlyCreates(body: ts.Node): boolean {
-  const statements =
-    ts.isCaseClause(body) || ts.isBlock(body) ? [...body.statements] : [body];
+  let statements: readonly ts.Statement[] = [body as ts.Statement];
+  if (ts.isCaseClause(body) || ts.isBlock(body)) statements = body.statements;
+  const [block] = statements;
+  if (statements.length === 1 && block !== body && ts.isBlock(block))
+    return onlyCreates(block);
+  const last = statements.at(-1);
+  if (!last || !statements.slice(0, -1).every(ts.isVariableStatement))
+    return false;
+  if (ts.isThrowStatement(last)) return statements.length === 1;
+  const made = ts.isReturnStatement(last) ? last.expression : undefined;
   return (
-    statements.length === 1 &&
-    (ts.isThrowStatement(statements[0]) ||
-      (ts.isReturnStatement(statements[0]) &&
-        statements[0].expression !== undefined &&
-        ts.isNewExpression(statements[0].expression)))
+    made !== undefined &&
+    (ts.isNewExpression(made) ||
+      (ts.isCallExpression(made) &&
+        /(^|\.)(create|make)[A-Z]\w*$/.test(made.expression.getText())))
   );
 }
 

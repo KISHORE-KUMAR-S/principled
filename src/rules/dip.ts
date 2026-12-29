@@ -1,7 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
 import { ClassModel } from "../class-model.ts";
-import { isMethodMember, namedFunctions, walk } from "../ast.ts";
+import { isMethodMember, namedFunctions, some, walk } from "../ast.ts";
 import {
   isInfrastructure,
   isTechnology,
@@ -109,11 +109,37 @@ function isKnownLate(
   });
 }
 
+/** `() => this.refresh()`, also inside an object of options. */
+function callsBack(value: ts.Node): boolean {
+  if (ts.isArrowFunction(value))
+    return some(value, (n) => n.kind === ts.SyntaxKind.ThisKeyword);
+  return (
+    ts.isObjectLiteralExpression(value) &&
+    value.properties.some(
+      (p) => ts.isPropertyAssignment(p) && callsBack(p.initializer),
+    )
+  );
+}
+
+/** `createParser() { return new Parser(); }`: a subclass or a test can replace it. */
+const isFactoryMethod = (node: ts.Node) => {
+  const method = ts.findAncestor(node, ts.isFunctionLike);
+  return (
+    method !== undefined &&
+    ts.isMethodDeclaration(method) &&
+    /^#?(create|make|build|select|choose)([A-Z]|$)/.test(
+      method.name.getText(),
+    ) &&
+    isHandedOut(node)
+  );
+};
+
 /** `new Tab(this)` is a part of its owner, and `new Reader(path)` needs a value that comes later. Nobody could pass those in. */
 const needsItsOwner = (node: ts.NewExpression, project: Project) =>
   (node.arguments ?? []).some(
     (a) =>
       a.kind === ts.SyntaxKind.ThisKeyword ||
+      callsBack(a) ||
       partsOf(a).some((p) => isKnownLate(p, project)),
   );
 
@@ -153,6 +179,7 @@ export const noNewService = defineRule({
         if (!ts.isNewExpression(node)) return;
         if (isChoice(node) || isNestSetup(node)) return;
         if (isRegistered(node) || isDefault(node, project)) return;
+        if (isFactoryMethod(node)) return;
         if (needsItsOwner(node, project)) return;
         const declaration = project.classOf(node.expression);
         if (!declaration) {
