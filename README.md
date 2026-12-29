@@ -101,7 +101,7 @@ Each rule starts with the short name of the principle it belongs to, for example
 | `srp/class-size`                       | warn    | A class stays under a line and method limit                                                 |
 | `srp/cohesion`                         | warn    | The methods of a class work on shared state (the template counts as a user of it)           |
 | `srp/component-size`                   | warn    | A React function component stays under a line and useState limit                            |
-| `srp/function-size`                    | warn    | A method or function stays under a line limit                                               |
+| `srp/function-size`                    | warn    | A method or function stays under a line limit (100 unless you set `maxLines`)               |
 | `srp/max-dependencies`                 | warn    | A class is given few dependencies, by constructor or inject()                               |
 | `srp/mixed-io`                         | warn    | One class does not use several outside systems (files, database, e-mail, …) itself          |
 | `srp/mixed-jobs`                       | warn    | One class or function does not store, validate, calculate, present and notify all by itself |

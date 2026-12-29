@@ -37,7 +37,7 @@ export const functionSize = defineRule({
   id: "srp/function-size",
   description: "A method or function stays under a line limit",
   severity: "warn",
-  options: { maxLines: 60 },
+  options: { maxLines: 100 },
   create: ({ options, report }) => ({
     class(c) {
       for (const m of c.methods) {

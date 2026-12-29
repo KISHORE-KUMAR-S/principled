@@ -604,6 +604,19 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   },
   "srp/function-size": {
     bad: [
+      [
+        "function of 101 lines, by default",
+        file(`function f() {\n${lines(99)}}`),
+      ],
+      [
+        "method of 101 lines, by default",
+        file(`class A {\na() {\n${lines(99)}}\n}`),
+      ],
+      [
+        "61 lines, with the limit set to 60",
+        file(`function f() {\n${lines(59)}}`),
+        { maxLines: 60 },
+      ],
       ["method", file(`class A { a() {\n${lines(9)}} }`), { maxLines: 5 }],
       [
         "plain function in JavaScript",
@@ -612,6 +625,14 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "function of 100 lines, by default",
+        file(`function f() {\n${lines(98)}}`),
+      ],
+      [
+        "method of 100 lines, by default",
+        file(`class A {\na() {\n${lines(98)}}\n}`),
+      ],
       [
         "component has its own rule",
         file(`function Page() {\n${lines(9)} return <p/>; }`, "src/a.jsx"),
