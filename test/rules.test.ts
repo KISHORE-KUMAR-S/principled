@@ -1237,6 +1237,12 @@ ${"<path/>\n".repeat(120)}</svg>;
   "ocp/no-type-chain": {
     bad: [
       [
+        "methods of its own next to HTTP's",
+        file(
+          "function f(method, body) { switch (method) { case 'GET': go(body); break; case 'POST': go(body); break; case 'SYNC': go(body); break; } }",
+        ),
+      ],
+      [
         "a switch with an ordinary default",
         file(
           "function f(kind) { switch (kind) { case 'a': x(); break; case 'b': y(); break; case 'c': z(); break; default: w(); } }",
@@ -1256,6 +1262,18 @@ ${"<path/>\n".repeat(120)}</svg>;
       ],
     ],
     good: [
+      [
+        "JavaScript's own types",
+        file(
+          "function f(v) { if (typeof v === 'string') { a(); } else if (typeof v === 'number') { b(); } else if (typeof v === 'boolean') { c(); } else if (typeof v === 'object') { d(); } }",
+        ),
+      ],
+      [
+        "HTTP methods",
+        file(
+          "function f(method, body) { switch (method) { case 'GET': go(body); break; case 'POST': go(body); break; case 'DELETE': go(body); break; } }",
+        ),
+      ],
       [
         "a parser that also tests letters",
         file(

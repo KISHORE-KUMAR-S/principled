@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { BASELINE_FILE, newProblems, saveBaseline } from "./baseline.ts";
 import { CONFIG_FILE, loadConfig, starterConfig } from "./config.ts";
 import { type Ask, askClaude, reviewWithClaude } from "./claude.ts";
-import { byPlace, isDisabled, lint } from "./engine.ts";
+import { byPlace, isDisabled, lint, openProject } from "./engine.ts";
 import { formatters } from "./formatters.ts";
 import { GROUPS, type Group, inGroup } from "./principles.ts";
 import type { Project } from "./project.ts";
@@ -15,6 +15,7 @@ const HELP = `principled [paths...]
 
   --init               create ${CONFIG_FILE}
   --rules              list the rules
+  --skipped            list the generated and copied files that are not checked
   --config <file>      use another config file
   --format <name>      ${Object.keys(formatters).join(", ")} (summary is a short prompt for an AI agent)
   --only <group>       ${Object.keys(GROUPS).join(" or ")}; default both
@@ -58,6 +59,7 @@ function readArguments(argv: string[]) {
       help: { type: "boolean", short: "h" },
       init: { type: "boolean" },
       rules: { type: "boolean" },
+      skipped: { type: "boolean" },
       config: { type: "string" },
       format: { type: "string", default: "text" },
       only: { type: "string" },
@@ -104,21 +106,45 @@ function readChoices(values: Values, paths: string[]) {
     effort: values.effort,
   };
   const format = formatters[formatName];
-  return { config: values.config, paths, format, maxWarnings, only, save, ai };
+  return {
+    config: values.config,
+    paths,
+    format,
+    maxWarnings,
+    only,
+    save,
+    ai,
+    listsSkipped: values.skipped ?? false,
+  };
 }
 
 type Choices = ReturnType<typeof readChoices>;
 
 async function check(choices: Choices, terminal: Terminal): Promise<number> {
-  const { cwd, out, color = false } = terminal;
+  const { cwd, out, err, color = false } = terminal;
   const { only } = choices;
   const config = loadConfig(cwd, choices.config);
   if (only)
     config.rules = config.rules.filter(({ rule }) => inGroup(rule.id, only));
   if (choices.paths.length) config.paths = choices.paths;
+  if (choices.listsSkipped) {
+    const { skipped } = openProject(config, cwd);
+    out(skipped.join("\n") || "No files are skipped");
+    return 0;
+  }
   const { problems, fileCount, project } = lint(config, cwd);
+  const { length: skipped } = project.skipped;
   if (fileCount === 0)
-    throw new Error(`No source files found in: ${config.paths.join(", ")}`);
+    throw new Error(
+      skipped
+        ? `Nothing to check: every file is generated or copied (see --skipped)`
+        : `No source files found in: ${config.paths.join(", ")}`,
+    );
+  // Not in the report itself, which other programs read.
+  if (skipped)
+    err(
+      `Skipped ${skipped} generated or copied ${skipped === 1 ? "file" : "files"}. List with --skipped`,
+    );
 
   if (choices.ai) {
     const found = await askForReview(project, choices.ai, terminal);

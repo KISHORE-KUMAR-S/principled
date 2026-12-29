@@ -84,11 +84,13 @@ export const noTypeChain = defineRule({
       node: ts.Node,
       value: ts.Expression,
       bodies: ts.Node[],
+      names: string[],
       isSwitch: boolean,
     ) => {
       const name = value.getText();
       if (/^(req|request|ctx\.req|options|init|config)\.method$/.test(name))
-        return; // HTTP has a fixed set of methods
+        return;
+      if (names.every((n) => HTTP_METHOD.test(n))) return;
       if (new RegExp(options.ignore).test(name)) return;
       // Narrowing a union of object types is how TypeScript models alternatives, for example a reducer's action.
       if (
@@ -124,11 +126,15 @@ export const noTypeChain = defineRule({
             node,
             node.expression,
             cases.filter((c) => c.statements.length > 0),
+            cases.map((c) => textOf(c.expression)),
             true,
           );
         }
         if (!ts.isBlock(node) && !ts.isSourceFile(node)) return;
-        for (const { value, bodies, otherwise } of chainsIn(node, project)) {
+        for (const { value, bodies, names, otherwise } of chainsIn(
+          node,
+          project,
+        )) {
           if (bodies.length > 1 && !isExhaustive(otherwise))
             check(
               value,
@@ -136,6 +142,7 @@ export const noTypeChain = defineRule({
               otherwise && doesWork(otherwise)
                 ? [...bodies, otherwise]
                 : bodies,
+              names,
               false,
             );
         }
@@ -143,6 +150,12 @@ export const noTypeChain = defineRule({
     };
   },
 });
+
+/** HTTP has a fixed set of methods. */
+const HTTP_METHOD = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/;
+
+const textOf = (name: ts.Expression) =>
+  ts.isStringLiteralLike(name) ? name.text : name.getText();
 
 /** `default: x satisfies never`: the compiler already points out every place that misses a new kind. */
 const isExhaustive = (otherwise: ts.Node | undefined) =>
@@ -170,6 +183,7 @@ interface Chain {
   /** What happens when none of the names match: the last `else`, or the return after the last `if`. */
   otherwise?: ts.Node;
   isParser?: boolean;
+  names: string[];
 }
 
 /** `ch === "{"`: the characters of a language are fixed, so a parser has to test each one. */
@@ -200,6 +214,7 @@ function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
       last = undefined;
       if (
         !tested ||
+        ts.isTypeOfExpression(tested.value) || // JavaScript has a fixed set of types
         !(
           ts.isStringLiteralLike(tested.against) ||
           isEnumMember(tested.against, project)
@@ -207,8 +222,9 @@ function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
       )
         continue;
       const key = tested.value.getText();
-      last = chains.get(key) ?? { value: tested.value, bodies: [] };
+      last = chains.get(key) ?? { value: tested.value, bodies: [], names: [] };
       last.bodies.push(n.thenStatement);
+      last.names.push(textOf(tested.against));
       if (isPunctuation(tested.against)) last.isParser = true;
       chains.set(key, last);
     }

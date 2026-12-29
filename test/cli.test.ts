@@ -378,3 +378,22 @@ test("one file nested too deeply doesn't stop the others", async (t) => {
     assert.match(output, /src\/a\.tsx[\s\S]*no-http-in-component/);
   }
 });
+
+test("says how many files it skipped, and lists them", async (t) => {
+  const cwd = project(t, {
+    "src/a.ts": "export const a = 1;",
+    "src/gen.ts": "// @generated\nexport const b = 1;",
+  });
+  const checked = await cli(cwd);
+  assert.equal(checked.code, 0);
+  assert.match(checked.output, /Skipped 1 generated or copied file\. List/);
+  assert.equal((await cli(cwd, "--skipped")).output.trim(), "src/gen.ts");
+});
+
+test("does not pass when every file is skipped", async (t) => {
+  const { code, output } = await cli(
+    project(t, { "src/gen.ts": "// @generated\nexport const b = 1;" }),
+  );
+  assert.equal(code, 2);
+  assert.match(output, /every file is generated or copied/);
+});

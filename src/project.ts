@@ -70,6 +70,8 @@ export interface Unchecked {
 export class Project {
   readonly cwd: string;
   readonly files: ts.SourceFile[];
+  /** Code that a tool wrote or another project owns, so its design isn't checked. */
+  readonly skipped: string[];
   /** What a clean result would otherwise hide. */
   readonly unchecked: Unchecked[];
   readonly skipsDeepFiles: boolean;
@@ -114,14 +116,14 @@ export class Project {
     }
     const program = ts.createProgram(names, this.#options, host);
     this.#checker = program.getTypeChecker();
-    this.files = program
+    const own = program
       .getSourceFiles()
-      .filter(
-        (f) =>
-          this.#own.has(f.fileName) &&
-          !COPIED.test(f.text.slice(0, 600)) &&
-          !isGenerated(f),
-      );
+      .filter((f) => this.#own.has(f.fileName));
+    const notOurs = new Set(
+      own.filter((f) => COPIED.test(f.text.slice(0, 600)) || isGenerated(f)),
+    );
+    this.files = own.filter((f) => !notOurs.has(f));
+    this.skipped = [...notOurs].map((f) => this.relative(f.fileName)).sort();
     this.unchecked = [
       ...[...this.#own]
         .filter((name) => !program.getSourceFile(name))

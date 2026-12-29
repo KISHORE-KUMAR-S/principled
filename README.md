@@ -195,7 +195,7 @@ Each rule starts with the short name of the principle it belongs to, for example
 
 `paths` and `ignore` take files and folders, not patterns such as `src/**`. A value of the wrong form stops the run with exit code 2, so that no rule is off by accident.
 
-These files are skipped without being listed: `node_modules` and build folders, tests (`*.test.*`, `*.spec.*`), Storybook stories, bundled or minified code, and files marked `@generated` or `DO NOT EDIT` at the top.
+These files are not checked: `node_modules` and build folders, tests (`*.test.*`, `*.spec.*`), Storybook stories, bundled or minified code, and files marked `@generated` or `DO NOT EDIT` at the top. `--skipped` lists the generated and copied ones.
 
 To accept one case in the code, say why:
 
