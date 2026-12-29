@@ -382,7 +382,9 @@ test("an agent given as a command keeps its arguments", async (t) => {
 
 test("a missing AI agent does not keep the program waiting", (t) => {
   const cwd = project(t, { "src/a.ts": "export {};" });
-  const bin = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
+  const bin = fileURLToPath(
+    new URL(`../src/bin${path.extname(import.meta.url)}`, import.meta.url),
+  );
   const { status, stderr } = spawnSync(
     process.execPath,
     [bin, "--ai", "--agent", "no-such-agent"],

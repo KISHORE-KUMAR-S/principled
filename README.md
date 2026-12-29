@@ -94,7 +94,7 @@ With `npm run`, add `-s` when you copy or pipe the prompt, so npm's own lines st
 
 - The agent has to be installed and signed in. Each file is one request, on your own plan or credit. More than 20 files are refused unless you raise `--ai-max-files`.
 - `--model` works with the four named agents, for example `--agent opencode --model provider/model`. `--effort` works with Claude and Codex. For your own command, put these in the command itself.
-- The four named agents run in an empty folder and are not allowed to change files, run commands or search the web. For your own command, that is up to you: the code under review can contain text that tries to instruct an agent.
+- The four named agents run in an empty folder and can't change files or search the web. Claude, OpenCode and Gemini get no tools at all; Codex runs in its read-only sandbox, so it can still read files on your computer. For your own command, that is up to you: the code under review can contain text that tries to instruct an agent.
 - The findings are warnings named `<principle>/<agent>`, such as `srp/codex`. Answers can differ between runs. The [benchmark](#benchmark-against-claude) was only run with Claude, so there are no accuracy numbers for the others.
 
 ## The principles it checks
