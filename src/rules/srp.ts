@@ -1,5 +1,12 @@
 import ts from "typescript";
-import { HOOKS, lineCount, namedFunctions, rootOf, walk } from "../ast.ts";
+import {
+  HOOKS,
+  isTooLong,
+  lineCount,
+  namedFunctions,
+  rootOf,
+  walk,
+} from "../ast.ts";
 import { ClassModel } from "../class-model.ts";
 import { outsideSystems } from "../packages.ts";
 import { isRoute } from "../routes.ts";
@@ -19,7 +26,7 @@ export const classSize = defineRule({
         (m) => !HOOKS.has(m.name) && !ts.isAccessor(m.node),
       ).length;
       const over: string[] = [];
-      if (lines > options.maxLines)
+      if (isTooLong(c.node, options.maxLines))
         over.push(`${lines} lines (max ${options.maxLines})`);
       if (methods > options.maxMethods)
         over.push(`${methods} methods (max ${options.maxMethods})`);
@@ -42,7 +49,7 @@ export const functionSize = defineRule({
     class(c) {
       for (const m of c.methods) {
         const lines = lineCount(m.node);
-        if (lines > options.maxLines)
+        if (isTooLong(m.node, options.maxLines))
           report(
             m.node.name,
             `${c.name}.${m.name}`,
@@ -52,7 +59,7 @@ export const functionSize = defineRule({
     },
     function(f) {
       const lines = lineCount(f.node);
-      if (!f.isComponent && lines > options.maxLines)
+      if (!f.isComponent && isTooLong(f.node, options.maxLines))
         report(
           f.nameNode,
           f.name,
@@ -73,7 +80,7 @@ export const componentSize = defineRule({
       if (!f.isComponent) return;
       const lines = lineCount(f.node);
       const over: string[] = [];
-      if (lines > options.maxLines)
+      if (isTooLong(f.node, options.maxLines))
         over.push(`${lines} lines (max ${options.maxLines})`);
       if (f.stateCount > options.maxStates)
         over.push(`${f.stateCount} useState calls (max ${options.maxStates})`);
@@ -224,6 +231,9 @@ const JOB_OF_SYSTEM: Record<string, string> = {
 
 const MARKUP = "HTML";
 
+/** Makes an id or a checksum, which protects nothing. */
+const MAKES_ID = /^(createHash|randomUUID|randomBytes|randomInt)$/;
+
 /** The kinds of work done in the code itself, as opposed to handed to another object. */
 function jobsIn(node: ts.Node, project: Project): Set<string> {
   const jobs = new Set<string>();
@@ -272,6 +282,9 @@ function jobsIn(node: ts.Node, project: Project): Set<string> {
       ts.isIdentifier(n) &&
       /^((node:)?crypto|bcrypt(js)?|jsonwebtoken|argon2)$/.test(
         project.packageOf(n) ?? "",
+      ) &&
+      !MAKES_ID.test(
+        ts.isPropertyAccessExpression(n.parent) ? n.parent.name.text : n.text,
       )
     )
       jobs.add("security");

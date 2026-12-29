@@ -1,3 +1,4 @@
+import { isBuiltin } from "node:module";
 import ts from "typescript";
 import { type NamedFunction, namedFunctions, some, walk } from "../ast.ts";
 import type { ClassModel } from "../class-model.ts";
@@ -409,6 +410,13 @@ const OPENS = /^(open|begin|start|connect|allocate|acquire|lock|save)([A-Z]|$)/;
 const CLOSES =
   /^(close|end|commit|release|disconnect|restore|unlock|free|finish)([A-Z]|$)/;
 
+/** A canvas, which the browser defines. */
+const DRAWS =
+  /^(beginPath|closePath|(clear|fill|stroke)Rect|(fill|stroke)Text|drawImage|roundRect|(get|put)ImageData)$/;
+
+/** The methods called on each helper. */
+type Steps = Map<string, Set<string>>;
+
 export const noExposedSteps = defineRule({
   id: "abstraction/no-exposed-steps",
   description:
@@ -417,33 +425,58 @@ export const noExposedSteps = defineRule({
   options: { max: 4 },
   create({ options, project, report }) {
     const check = (f: Pick<NamedFunction, "name" | "nameNode" | "body">) => {
-      const steps = new Map<string, Set<string>>();
-      walk(f.body, (n) => {
-        if (
-          !ts.isCallExpression(n) ||
-          !ts.isPropertyAccessExpression(n.expression)
-        )
-          return;
-        const receiver = n.expression.expression;
-        const isHelper =
-          ts.isIdentifier(receiver) ||
-          (ts.isPropertyAccessExpression(receiver) &&
-            receiver.expression.kind === ts.SyntaxKind.ThisKeyword);
-        if (isHelper && project.mayBeOwn(receiver))
-          steps.set(
-            receiver.getText(),
-            (steps.get(receiver.getText()) ?? new Set()).add(
-              n.expression.name.text,
-            ),
-          );
-      });
+      // A callback runs at another time, so its calls are not steps of the same job.
+      const scopes: ts.Node[] = [f.body];
+      const visit = (scope: ts.Node, n: ts.Node, found: Steps) => {
+        if (n !== scope && ts.isFunctionLike(n)) scopes.push(n);
+        else {
+          addStep(n, found);
+          ts.forEachChild(n, (child) => visit(scope, child, found));
+        }
+      };
+      const reported = new Set<string>();
+      for (const scope of scopes) {
+        const steps: Steps = new Map();
+        visit(scope, scope, steps);
+        reportSteps(f, steps, reported);
+      }
+    };
+    const addStep = (n: ts.Node, steps: Steps) => {
+      if (
+        !ts.isCallExpression(n) ||
+        !ts.isPropertyAccessExpression(n.expression)
+      )
+        return;
+      const receiver = n.expression.expression;
+      const isHelper =
+        ts.isIdentifier(receiver) ||
+        (ts.isPropertyAccessExpression(receiver) &&
+          receiver.expression.kind === ts.SyntaxKind.ThisKeyword);
+      const isNodeModule =
+        ts.isIdentifier(receiver) &&
+        isBuiltin(project.packageOf(receiver) ?? "");
+      if (isHelper && !isNodeModule && project.mayBeOwn(receiver))
+        steps.set(
+          receiver.getText(),
+          (steps.get(receiver.getText()) ?? new Set()).add(
+            n.expression.name.text,
+          ),
+        );
+    };
+    const reportSteps = (
+      f: Pick<NamedFunction, "name" | "nameNode">,
+      steps: Steps,
+      reported: Set<string>,
+    ) => {
       for (const [helper, used] of steps) {
         const names = [...used];
+        if (reported.has(helper) || names.some((n) => DRAWS.test(n))) continue;
         if (
           names.length > options.max &&
           names.some((n) => OPENS.test(n)) &&
           names.some((n) => CLOSES.test(n))
         ) {
+          reported.add(helper);
           report(
             f.nameNode,
             `${f.name}.${helper}`,

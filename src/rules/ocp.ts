@@ -118,6 +118,8 @@ export const noTypeChain = defineRule({
                 ts.isStringLiteralLike(c.expression) ||
                 ts.isPropertyAccessExpression(c.expression),
             );
+          if (isExhaustive(node.caseBlock.clauses.find(ts.isDefaultClause)))
+            return;
           check(
             node,
             node.expression,
@@ -127,7 +129,7 @@ export const noTypeChain = defineRule({
         }
         if (!ts.isBlock(node) && !ts.isSourceFile(node)) return;
         for (const { value, bodies, otherwise } of chainsIn(node, project)) {
-          if (bodies.length > 1)
+          if (bodies.length > 1 && !isExhaustive(otherwise))
             check(
               value,
               value,
@@ -141,6 +143,13 @@ export const noTypeChain = defineRule({
     };
   },
 });
+
+/** `default: x satisfies never`: the compiler already points out every place that misses a new kind. */
+const isExhaustive = (otherwise: ts.Node | undefined) =>
+  otherwise !== undefined &&
+  /\bsatisfies never\b|:\s*never\b|\bassert(Never|Unreachable|Exhaustive)\b/.test(
+    otherwise.getText(),
+  );
 
 /** `return new X()` or a throw. */
 function onlyCreates(body: ts.Node): boolean {
@@ -160,7 +169,12 @@ interface Chain {
   bodies: ts.Node[];
   /** What happens when none of the names match: the last `else`, or the return after the last `if`. */
   otherwise?: ts.Node;
+  isParser?: boolean;
 }
+
+/** `ch === "{"`: the characters of a language are fixed, so a parser has to test each one. */
+const isPunctuation = (node: ts.Expression) =>
+  ts.isStringLiteralLike(node) && /^\W{1,2}$/.test(node.text);
 
 /** The runs of `if` that test one value against fixed names. */
 function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
@@ -195,10 +209,11 @@ function chainsIn(block: ts.Block | ts.SourceFile, project: Project): Chain[] {
       const key = tested.value.getText();
       last = chains.get(key) ?? { value: tested.value, bodies: [] };
       last.bodies.push(n.thenStatement);
+      if (isPunctuation(tested.against)) last.isParser = true;
       chains.set(key, last);
     }
   }
-  return [...chains.values()];
+  return [...chains.values()].filter((c) => !c.isParser);
 }
 
 function isEnumMember(node: ts.Expression, project: Project) {

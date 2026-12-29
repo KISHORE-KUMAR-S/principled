@@ -1,6 +1,6 @@
 {
   "name": "principled",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Linter for the SOLID principles and the four pillars of OOP in Angular, React, Next.js and Node.js",
   "license": "MIT",
   "repository": {

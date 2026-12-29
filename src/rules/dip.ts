@@ -43,11 +43,85 @@ const isNestSetup = ({ parent }: ts.Node) =>
         parent.expression.name.text,
       )));
 
+/** `given ?? new X()`, `given ? given : new X()` and `constructor(x = new X())`: callers can already pass in another one. */
+function isDefault(node: ts.NewExpression, project: Project): boolean {
+  const { parent } = node;
+  if (ts.isParameter(parent) || ts.isBindingElement(parent)) return true;
+  const isOr =
+    ts.isBinaryExpression(parent) &&
+    [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(
+      parent.operatorToken.kind,
+    );
+  const instead = isOr
+    ? parent.left
+    : ts.isConditionalExpression(parent)
+      ? [parent.whenTrue, parent.whenFalse].find((n) => n !== node)
+      : undefined;
+  return (
+    instead !== undefined &&
+    partsOf(instead).some((p) => project.declarationsOf(p).some(isGiven))
+  );
+}
+
+/** `[new Slack(), new Discord()]`: a list of every implementation is where they are put together. */
+const isRegistered = ({ parent }: ts.NewExpression) =>
+  ts.isArrayLiteralExpression(parent) &&
+  parent.elements.filter(ts.isNewExpression).length > 1;
+
+/** A parameter, also when it is taken apart: `({ a }) => …`. */
+const isGiven = (declaration: ts.Node): boolean =>
+  ts.isParameter(declaration) ||
+  (ts.isBindingElement(declaration) && isGiven(declaration.parent.parent));
+
+/** The identifiers and `this` a value is made of, without what its callbacks use later. */
+function partsOf(value: ts.Node): ts.Node[] {
+  if (ts.isFunctionLike(value)) return [];
+  if (ts.isPropertyAccessExpression(value)) return partsOf(value.expression);
+  if (ts.isPropertyAssignment(value)) return partsOf(value.initializer);
+  if (ts.isIdentifier(value)) return [value];
+  const parts: ts.Node[] = [];
+  ts.forEachChild(value, (child) => void parts.push(...partsOf(child)));
+  return parts;
+}
+
+/** Known only once the method runs: its parameters, the item of a loop, and what is worked out from them. */
+function isKnownLate(
+  name: ts.Node,
+  project: Project,
+  seen = new Set<ts.Node>(),
+): boolean {
+  return project.declarationsOf(name).some((d) => {
+    if (seen.has(d)) return false;
+    seen.add(d);
+    if (isGiven(d))
+      return !ts.findAncestor(d, (n) => ts.isConstructorDeclaration(n));
+    const variable = ts.findAncestor(d, ts.isVariableDeclaration);
+    if (!variable || !ts.findAncestor(variable, ts.isFunctionLike))
+      return false;
+    if (ts.isForOfStatement(variable.parent.parent)) return true;
+    return (
+      variable.initializer !== undefined &&
+      (ts.isAwaitExpression(variable.initializer) ||
+        partsOf(variable.initializer).some((p) =>
+          isKnownLate(p, project, seen),
+        ))
+    );
+  });
+}
+
+/** `new Tab(this)` is a part of its owner, and `new Reader(path)` needs a value that comes later. Nobody could pass those in. */
+const needsItsOwner = (node: ts.NewExpression, project: Project) =>
+  (node.arguments ?? []).some(
+    (a) =>
+      a.kind === ts.SyntaxKind.ThisKeyword ||
+      partsOf(a).some((p) => isKnownLate(p, project)),
+  );
+
 export const noNewService = defineRule({
   id: "dip/no-new-service",
   description: "A class is given its services, it does not create them",
   severity: "warn",
-  options: { allowIn: "(Factory|Container|Module)$" },
+  options: { allowIn: "(Factory|Container|Module|RootStore)$" },
   create({ options, project, report }) {
     /** The file it comes from isn't part of the check, so its name and folder have to tell. */
     const checkUnresolved = (node: ts.NewExpression) => {
@@ -78,6 +152,8 @@ export const noNewService = defineRule({
       node(node) {
         if (!ts.isNewExpression(node)) return;
         if (isChoice(node) || isNestSetup(node)) return;
+        if (isRegistered(node) || isDefault(node, project)) return;
+        if (needsItsOwner(node, project)) return;
         const declaration = project.classOf(node.expression);
         if (!declaration) {
           checkUnresolved(node);
@@ -86,6 +162,8 @@ export const noNewService = defineRule({
         const target = new ClassModel(declaration, project);
         if (target.isEntity) return;
         const owner = ts.findAncestor(node, ts.isClassDeclaration);
+        // A singleton, or `static open() { return new X() }`.
+        if (owner === declaration) return;
         // A factory next to the class it makes is the right place for `new`.
         if (
           declaration.getSourceFile() === node.getSourceFile() &&

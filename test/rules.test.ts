@@ -403,13 +403,39 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "abstraction/no-exposed-steps": {
     bad: [
       [
+        "all steps in one callback",
+        file(
+          "export function f(agent) { return () => { agent.open(); agent.login(); agent.write(); agent.run(); agent.close(); }; }",
+        ),
+      ],
+      [
         "five steps in order",
         file(
           "export function f(agent) { agent.open(); agent.login(); agent.write(); agent.run(); agent.close(); }",
         ),
       ],
     ],
-    good: [["one method", file("export function f(agent) { agent.run(); }")]],
+    good: [
+      [
+        "Node.js file functions",
+        file(
+          "import fs from 'node:fs'; export function f(p) { const d = fs.openSync(p); fs.fstatSync(d); fs.readSync(d); fs.writeSync(d); fs.closeSync(d); }",
+        ),
+      ],
+      [
+        "draws on a canvas",
+        file(
+          "export function f(ctx) { ctx.save(); ctx.beginPath(); ctx.rect(); ctx.fill(); ctx.stroke(); ctx.restore(); }",
+        ),
+      ],
+      [
+        "calls spread over separate callbacks",
+        file(
+          "export function f(agent) { return { a: () => agent.open(), b: () => agent.login(), c: () => agent.write(), d: () => agent.run(), e: () => agent.close() }; }",
+        ),
+      ],
+      ["one method", file("export function f(agent) { agent.run(); }")],
+    ],
   },
   "encapsulation/no-private-access": {
     bad: [
@@ -605,6 +631,26 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "srp/function-size": {
     bad: [
       [
+        "just over the limit, with a small object",
+        file(
+          `function f() {\n${lines(90)}return {\n${"a: 1,\n".repeat(12)}};\n}`,
+        ),
+      ],
+      [
+        "a long function inside an object",
+        file(`function plugin() {
+return { load() {
+${lines(120)}} };
+}`),
+      ],
+      [
+        "long next to a table",
+        file(`function f() {
+const t = {
+${"a: 1,\n".repeat(50)}};
+${lines(110)}}`),
+      ],
+      [
         "function of 101 lines, by default",
         file(`function f() {\n${lines(99)}}`),
       ],
@@ -625,6 +671,30 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "one long table",
+        file(`function f() {
+return {
+${"a: 1,\n".repeat(120)}};
+}`),
+      ],
+      [
+        "an object of short functions",
+        file(`function plugin() {
+return {
+${"a() {\n},\n".repeat(60)}};
+}`),
+      ],
+      [
+        "one long drawing",
+        file(
+          `function icon() {
+return <svg>
+${"<path/>\n".repeat(120)}</svg>;
+}`,
+          "src/a.jsx",
+        ),
+      ],
       [
         "function of 100 lines, by default",
         file(`function f() {\n${lines(98)}}`),
@@ -906,6 +976,30 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "dip/no-new-service": {
     bad: [
       [
+        "a default from its own field",
+        file(
+          "class ApiClient { load() {} } class A { #api?: ApiClient; get() { this.#api = this.#api ?? new ApiClient(); } }",
+        ),
+      ],
+      [
+        "with settings the constructor was given",
+        file(
+          "class DbClient { constructor(url: string) {} load() {} } class A { db: DbClient; constructor(url: string) { this.db = new DbClient(url); } }",
+        ),
+      ],
+      [
+        "made in a method, from a fixed value",
+        file(
+          "class DbClient { constructor(url: string) {} load() {} } class A { run(id: string) { const url = 'db://x'; const db = new DbClient(url); db.load(); } }",
+        ),
+      ],
+      [
+        "only a callback uses the parameter",
+        file(
+          "class DbClient { constructor(log: () => void) {} load() {} } class A { run(id: string) { const db = new DbClient(() => console.log(id)); db.load(); } }",
+        ),
+      ],
+      [
         "@Injectable",
         {
           "src/s.ts": `${angular}@Injectable() export class Api {}`,
@@ -926,6 +1020,60 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "a default chosen with ? :",
+        file(
+          "class ApiClient { load() {} } class A { api: ApiClient; constructor(api?: ApiClient) { this.api = !api ? new ApiClient() : api; } }",
+        ),
+      ],
+      [
+        "a default from optional settings",
+        file(
+          "class ApiClient { load() {} } class A { api: ApiClient; constructor(o?: { api?: ApiClient }) { this.api = (o && o.api) || new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a list of every implementation",
+        file(
+          "class ApiClient { load() {} } class MailClient { load() {} } class A { all = [new ApiClient(), new MailClient()]; }",
+        ),
+      ],
+      [
+        "creates itself, as a singleton",
+        file(
+          "class ApiClient { static #one?: ApiClient; load() {} static get() { const one = new ApiClient(); return (ApiClient.#one ??= one); } }",
+        ),
+      ],
+      [
+        "a default that callers can replace",
+        file(
+          "class ApiClient { load() {} } class A { api: ApiClient; constructor(api?: ApiClient) { this.api = api ?? new ApiClient(); } }",
+        ),
+      ],
+      [
+        "a default parameter",
+        file(
+          "class ApiClient { load() {} } class A { constructor(private api = new ApiClient()) {} }",
+        ),
+      ],
+      [
+        "a part that needs its owner",
+        file(
+          "class PageClient { constructor(owner: A) {} load() {} } class A { page = new PageClient(this); }",
+        ),
+      ],
+      [
+        "made from what the method was given",
+        file(
+          "class FileClient { constructor(path: string) {} load() {} } class A { open(path: string) { const full = path + '/x'; const c = new FileClient(full); c.load(); } }",
+        ),
+      ],
+      [
+        "one for each item of a list",
+        file(
+          "class FileClient { constructor(path: string) {} load() {} } class A { paths = ['a']; open() { for (const p of this.paths) { const c = new FileClient(p); c.load(); } } }",
+        ),
+      ],
       [
         "configured in a NestJS decorator",
         {
@@ -1089,6 +1237,18 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   "ocp/no-type-chain": {
     bad: [
       [
+        "a switch with an ordinary default",
+        file(
+          "function f(kind) { switch (kind) { case 'a': x(); break; case 'b': y(); break; case 'c': z(); break; default: w(); } }",
+        ),
+      ],
+      [
+        "one-letter names",
+        file(
+          "function f(size) { if (size === 's') {} else if (size === 'm') {} else if (size === 'l') {} else if (size === 'x') {} }",
+        ),
+      ],
+      [
         "four kinds",
         file(
           "function f(t) { if (t.k === 'a') {} else if (t.k === 'b') {} else if (t.k === 'c') {} else if (t.k === 'd') {} }",
@@ -1096,6 +1256,25 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "a parser that also tests letters",
+        file(
+          "function f(c) { if (c === '/') { a(); } else if (c === 'b') { b(); } else if (c === 'f') { c(); } else if (c === 'n') { d(); } else if (c === 'r') { e(); } }",
+        ),
+      ],
+      [
+        "a parser testing each character",
+        file(
+          "function f(ch) { if (ch === '{') { a(); } else if (ch === '}') { b(); } else if (ch === '/*') { c(); } else if (ch === '|') { d(); } }",
+        ),
+      ],
+      [
+        "a switch the compiler keeps complete",
+        file(
+          "function f(kind) { switch (kind) { case 'a': x(); break; case 'b': y(); break; case 'c': z(); break; default: kind satisfies never; } }",
+          "src/a.ts",
+        ),
+      ],
       [
         "keyboard keys",
         file(
@@ -1112,6 +1291,18 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   },
   "encapsulation/no-bypassed-check": {
     bad: [
+      [
+        "the check is about its state",
+        file(
+          "class A { items: string[] = []; #open = true; add(n: string) { if (!this.#open) throw new Error(); this.items.push(n); } }",
+        ),
+      ],
+      [
+        "the second check is the one that counts",
+        file(
+          "class A { n = 0; set(n: number, ok: boolean) { if (!ok) throw new Error(); if (n < 0) throw new Error(); this.n = n; } }",
+        ),
+      ],
       [
         "a database model's ordinary field",
         file(
@@ -1139,6 +1330,12 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ],
     ],
     good: [
+      [
+        "the check is about something else",
+        file(
+          "class A { count = 0; run(ready: boolean) { if (!ready) throw new Error(); this.count++; } }",
+        ),
+      ],
       [
         "a database column",
         file(
@@ -1331,6 +1528,18 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
     ],
     good: [
       [
+        "hands over a callback",
+        file(
+          "class Socket { onClose?: () => void; go() {} } export function f(s: Socket) { s.onClose = () => {}; }",
+        ),
+      ],
+      [
+        "sets a property of a web component",
+        file(
+          "declare const property: any; class Tag { @property() options = []; go() {} } export function f(t: Tag) { t.options = []; }",
+        ),
+      ],
+      [
         "a database column",
         file(
           "declare const Table: any, Column: any; @Table({}) class Doc { @Column title = ''; cache = ''; go() { x(); } } function f(d: Doc) { d.title = 'x'; }",
@@ -1356,6 +1565,18 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
   },
   "encapsulation/no-exposed-state": {
     bad: [
+      [
+        "a counter on the class",
+        file(
+          "class LineController { static count = 0; add() { LineController.count++; } }",
+        ),
+      ],
+      [
+        "a base class that keeps the field closed elsewhere",
+        file(
+          "class Tab { go() {} } class MyStore extends Tab { title = 'Mine'; }",
+        ),
+      ],
       ["public field", file(`${angular}@Injectable() class A { items = []; }`)],
       [
         "readonly Subject",
@@ -1366,6 +1587,34 @@ const cases: Record<string, { bad: Case[]; good: Case[] }> = {
       ["Node.js service", file("class CartStore { items = []; }", "src/a.js")],
     ],
     good: [
+      [
+        "a function it was given",
+        file(
+          "class CartStore { getUser: () => string; constructor(getUser: () => string) { this.getUser = getUser; } }",
+        ),
+      ],
+      [
+        "a wrapped function",
+        file(
+          "declare const computedFn: any; class CartStore { find = computedFn((id: string) => id); }",
+        ),
+      ],
+      [
+        "Svelte works it out",
+        file(
+          "declare const $derived: any; class CartStore { isOpen = $derived(1 > 0); }",
+        ),
+      ],
+      [
+        "a field its base class declares open",
+        file(
+          "class Tab { title = ''; go() {} } class MyStore extends Tab { title = 'Mine'; }",
+        ),
+      ],
+      [
+        "a constant on the class",
+        file("class LineController { static id = 'line'; }"),
+      ],
       [
         "private",
         file(
@@ -1783,3 +2032,35 @@ for (const [rule, { bad, good }] of Object.entries(cases)) {
     test(`${rule} allows: ${label}`, (t) =>
       assert.deepEqual(check(t, rule, files, options), []));
 }
+
+const long = `function f() {\n${lines(120)}}\n`;
+
+for (const [label, files] of [
+  ["bundled", file(`var __commonJS = (cb) => cb;\n${long}`, "src/a.js")],
+  ["marked as generated", file(`/* @generated by a tool */\n${long}`)],
+  ["minified", file(`${long.replaceAll("\n", "")}`.repeat(9), "src/a.js")],
+  ["React's own build", file(long, "src/cjs/react.production.js")],
+  ["a Storybook story", file(long, "src/a.stories.tsx")],
+] as [string, Files][])
+  test(`skips a file that is ${label}`, (t) =>
+    assert.deepEqual(
+      check(t, "srp/function-size", files, { maxLines: 0 }),
+      [],
+    ));
+
+for (const [label, files] of [
+  ["only mentions generated code", file(`${long}// @generated`)],
+  [
+    "contains one very long text",
+    file(`${long}const a = "${"x".repeat(9000)}";`),
+  ],
+  [
+    "writes a bundle's code as text",
+    file(`${long}const a = "function __webpack_require__(";`),
+  ],
+] as [string, Files][])
+  test(`checks a file that ${label}`, (t) =>
+    assert.equal(
+      check(t, "srp/function-size", files, { maxLines: 5 }).length,
+      1,
+    ));
