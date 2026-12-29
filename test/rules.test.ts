@@ -1375,6 +1375,18 @@ ${"<path/>\n".repeat(120)}</svg>;
   "encapsulation/no-bypassed-check": {
     bad: [
       [
+        "a locked state",
+        file(
+          "class A { state = { locked: false }; set(next: { locked: boolean }) { if (this.state.locked) throw new Error(); this.state = next; } }",
+        ),
+      ],
+      [
+        "a setting that is stored",
+        file(
+          "class A { key = ''; private config = { secret: '' }; init() { if (!this.config.secret) throw new Error(); this.key = this.config.secret; } }",
+        ),
+      ],
+      [
         "a full list",
         file(
           "class A { items: string[] = []; #names: string[] = []; add(n: string) { if (this.#names.length > 9) throw new Error(); this.items.push(n); } }",
@@ -1440,7 +1452,7 @@ ${"<path/>\n".repeat(120)}</svg>;
       [
         "a missing setting",
         file(
-          "class A { db = ''; #config = { secret: '', url: '' }; init() { if (!this.#config.secret) throw new Error(); this.db = this.#config.url; } }",
+          "class A { db = ''; private config = { secret: '', url: '' }; init() { if (!this.config.secret) throw new Error(); this.db = this.config.url; } }",
         ),
       ],
       [

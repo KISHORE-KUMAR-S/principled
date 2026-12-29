@@ -66,7 +66,10 @@ function isOwnState(node: ts.Node): boolean {
   );
 }
 
-/** The names in the conditions that lead to a `throw`, with `this` for the object's own state. */
+/**
+ * The names in the conditions that lead to a `throw`, with `this` for the object's own state.
+ * `this.config.secret` gives `secret` and `this.config`: storing another setting isn't what it guards.
+ */
 function guardNames(
   check: ts.ThrowStatement,
   method: ts.Node,
@@ -80,8 +83,14 @@ function guardNames(
       !isPresenceTest(n.parent.expression, project)
     )
       walk(n.parent.expression, (inner) => {
-        if (ts.isIdentifier(inner)) names.add(inner.text);
         if (isOwnState(inner)) names.add("this");
+        if (!ts.isIdentifier(inner)) return;
+        const { parent } = inner;
+        const isOwner =
+          ts.isPropertyAccessExpression(parent) &&
+          parent.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          !isOwnState(parent.expression);
+        names.add(isOwner ? `this.${inner.text}` : inner.text);
       });
   return names;
 }
@@ -199,6 +208,7 @@ export const noBypassedCheck = defineRule({
             const names = guardNames(check, m.body, project);
             return (
               names.has(target.name.text) ||
+              names.has(`this.${target.name.text}`) ||
               stored.some((n) => names.has(n)) ||
               // `if (!this.#open) throw` guards what is added, not a counter or a flag next to it.
               (names.has("this") && stored.length > 0)
